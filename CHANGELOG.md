@@ -16,6 +16,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `bash-safety-rails.py` denies a commit message or PR/issue body read from a fixed name under `/tmp` or `/var/tmp` (`git commit -F /tmp/msg`, `gh pr|issue create|edit|comment|review --body-file /tmp/b` or `-F`). Another user's file at that name makes the write fail and the stale text go out. Stdin (`-F -`) and a `$f` mktemp path are allowed. Tier 1: `system/hooks/bash-safety-rails.py`.
 - `GET /ask?agent=NAME` lists the questions still waiting for a click (read-only, bearer-authenticated; an agent with nothing pending gets an empty list). It lets a test harness find a pending blocking ask and press a button. Tier 1: `bin/agent-server.py`, `handle_ask_list`; `AskRegistry.pending` in `bin/ask_handler.py`.
 
 - A Discord post no longer carries a credential: `post_to_discord` masks the token in a one-time enroll, invite, reset, magic or claim link or a `token=`-style query value, a labelled password/PIN line's value, token shapes and registered secret values, in the text and in embeds, before the post (`post_guard.redact_secrets`). One WARNING names the kinds, never the value. Tier 1: `bin/agent-server.py`.

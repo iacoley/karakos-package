@@ -276,3 +276,35 @@ def test_keep_assigns_records_prefix():
     assert [str(w) for w in argv] == ["docker", "ps"] and argv.assigns == ["A=1", "B=2"]
     (plain,) = bashcmd.commands("A=1 docker ps")
     assert type(plain) is list
+
+
+# ---- rail: commit message / PR body from a fixed shared /tmp name ------
+
+@pytest.mark.parametrize("cmd", [
+    "git commit -F /tmp/msg.txt", "git commit -qF /tmp/m", "git commit -F/tmp/m",
+    "git commit --file /var/tmp/m", "git commit --file=/tmp/m",
+    "git -C repo commit -aF /tmp/m", "git commit -F '/tmp/m.txt'",
+    "git commit -F /tmp//m", "cd r && git commit -F /tmp/m && git push",
+    "bash -c 'git commit -F /tmp/m'",
+    "gh pr create --title t --body-file /tmp/b.md", "gh pr comment 3 -F /tmp/b",
+    "gh issue create --body-file=/tmp/b", "gh pr review 9 -a -F /tmp/b",
+    "gh issue edit 4 -F/var/tmp/b",
+])
+def test_shared_tmp_msg_file_denies(cmd, env, ws):
+    hit = ev(cmd, env, ws)
+    assert hit is not None and hit[0] == "shared-tmp-msg-file", (cmd, hit)
+
+
+@pytest.mark.parametrize("cmd", [
+    'f=$(mktemp); git commit -F "$f"', "git commit -F -", "git commit -F msg.txt",
+    "git commit -F \"$TMPDIR/m\"", "git commit -F \"$(mktemp)\"",
+    "git commit -m 'see /tmp/x'", "git commit -mF /tmp/x",
+    "git commit -F /tmpdir/m", "git log -F /tmp/x",
+    "gh pr create --body-file -", 'gh pr create --body-file "$f"',
+    "gh pr view 3 -F /tmp/b", "gh api -F body=@/tmp/b repos/o/r/issues",
+    "gh pr create -t /tmp/x -b body", 'echo "git commit -F /tmp/m"',
+    "rg 'git commit -F /tmp/m' notes.md",
+    "cat <<'EOF'\ngit commit -F /tmp/m\nEOF",
+])
+def test_shared_tmp_msg_file_allows(cmd, env, ws):
+    assert ev(cmd, env, ws) is None, cmd

@@ -13,6 +13,9 @@ Denies commands that have destroyed data or killed unrelated processes:
   * find with / as a start path and no -maxdepth  (walks every mount, times out)
   * docker [object] prune, unless prefixed DOCKER_PRUNE_OK=1
   * rm / unlink / shred / mv / truncate on a path under /dev
+  * a commit message or PR/issue body read from a fixed name under /tmp or
+    /var/tmp (git commit -F, gh pr|issue create|edit|comment|review
+    --body-file/-F); a `$f` (mktemp) path or `-` (stdin) is allowed
 
 Matches in command position only (see lib/bashcmd.py): text inside quotes,
 echo arguments, rg patterns and heredoc data never triggers a rail. Every deny
@@ -236,6 +239,80 @@ def _check_dev_file(argv):
     return None
 
 
+_GH_BODY_CMDS = {("pr", "create"), ("pr", "edit"), ("pr", "comment"), ("pr", "review"),
+                 ("issue", "create"), ("issue", "edit"), ("issue", "comment")}
+_GIT_OPT_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
+
+
+def _short_cluster_f(t, valued):
+    """Value attached to a short-flag cluster ending in F (-F, -qF, -F/tmp/x).
+
+    "" when the value is the next word, None when t is no such cluster. A
+    letter in `valued` takes a value, so an F after it is that value (-mF)."""
+    m = re.fullmatch(r"-([A-Za-z]*?)F(.*)", t, re.S)
+    if not m or any(c in valued for c in m.group(1)):
+        return None
+    return m.group(2)
+
+
+def _fixed_shared_tmp(word):
+    """True for a literal path under /tmp or /var/tmp (no $var, no $(...))."""
+    raw = getattr(word, "raw", str(word))
+    if "$" in raw or bashcmd._CMDSUB in raw:
+        return False
+    path = os.path.normpath(str(word)) if str(word).startswith("/") else ""
+    return path.startswith(("/tmp/", "/var/tmp/"))
+
+
+def _check_shared_tmp_msg_file(argv):
+    name = os.path.basename(argv[0])
+    words = list(argv[1:])
+    vals = []
+
+    def nxt(k):
+        return words[k + 1] if k + 1 < len(words) else ""
+
+    if name == "git":
+        j = 0
+        while j < len(words) and str(words[j]).startswith("-"):
+            j += 2 if str(words[j]) in _GIT_OPT_WITH_VALUE else 1
+        if j >= len(words) or str(words[j]) != "commit":
+            return None
+        for k in range(j + 1, len(words)):
+            t = str(words[k])
+            f = _short_cluster_f(t, "mcCtuS")
+            if t == "--file" or f == "":
+                vals.append(nxt(k))
+            elif t.startswith("--file="):
+                vals.append(bashcmd.Word(words[k].raw[len("--file="):]))
+            elif f:
+                vals.append(bashcmd.Word(words[k].raw[len(t) - len(f):]))
+    elif name == "gh":
+        if len(words) < 2 or (str(words[0]), str(words[1])) not in _GH_BODY_CMDS:
+            return None
+        # -a/-r are booleans on `pr review` (approve, request-changes).
+        valued = "BbHlmpTtR" if str(words[1]) == "review" else "aBbHlmprTtR"
+        for k in range(2, len(words)):
+            t = str(words[k])
+            f = _short_cluster_f(t, valued)
+            if t == "--body-file" or f == "":
+                vals.append(nxt(k))
+            elif t.startswith("--body-file="):
+                vals.append(bashcmd.Word(words[k].raw[len("--body-file="):]))
+            elif f:
+                vals.append(bashcmd.Word(words[k].raw[len(t) - len(f):]))
+    else:
+        return None
+    if not any(v and _fixed_shared_tmp(v) for v in vals):
+        return None
+    return ("shared-tmp-msg-file",
+            "A commit message or PR/issue body read from a fixed name under /tmp or "
+            "/var/tmp is blocked: every user and agent on the host shares that path, so "
+            "if another job owns the name your write fails and its stale text is used "
+            "instead. Pass the text on stdin (`git commit -F - <<'EOF'`, "
+            "`gh ... --body-file -`), or use `f=$(mktemp)` and pass \"$f\".")
+
+
 def evaluate(command, env, cwd):
     """Return (label, reason) for the first rail the command trips, else None."""
     home = env.get("HOME") or None
@@ -243,7 +320,7 @@ def evaluate(command, env, cwd):
         for hit in (_check_pkill(argv), _check_orm(argv),
                     _check_rm(argv, env, home, cwd), _check_git_push(argv, cwd),
                     _check_find_root(argv), _check_docker_prune(argv),
-                    _check_dev_file(argv)):
+                    _check_dev_file(argv), _check_shared_tmp_msg_file(argv)):
             if hit:
                 return hit
     return None
