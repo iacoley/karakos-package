@@ -21,6 +21,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A Discord post no longer carries a credential: `post_to_discord` masks the token in a one-time enroll, invite, reset, magic or claim link or a `token=`-style query value, a labelled password/PIN line's value, token shapes and registered secret values, in the text and in embeds, before the post (`post_guard.redact_secrets`). One WARNING names the kinds, never the value. Tier 1: `bin/agent-server.py`.
 
+- Three more Bash rails in `system/hooks/bash-safety-rails.py`: a check (tsc, vitest, pytest, eslint, npm test ...) piped into `head -0` or `tail -n 0`, which throws away its result and exit status; `systemctl show` with no `-p` or with `-p Environment` and no grep/rg/sed/awk after it, which prints every Environment= secret; and a `cat` with no file, heredoc, here-string, `<` or pipe feeding it, which hangs on the tool's stdin. They match parsed commands only, never prose. `lib/bashcmd.py` gains `stages()`: the same commands as `commands()`, plus each one's stdin redirect and pipe neighbours. `commands()` is unchanged.
+
 ### Fixed
 
 - The rate-limit breaker no longer pauses every agent when one model's allowance is spent. A rejected `seven_day_overage_included` window ("You've reached your <model> limit") binds only that model while the others still serve, so `breaker_state` now ignores it; account windows (`five_hour`, `seven_day`, ...) pause as before. `lib/rate_limits.py`, `MODEL_SCOPED_TYPES`.

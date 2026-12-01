@@ -13,6 +13,12 @@ Denies commands that have destroyed data or killed unrelated processes:
   * find with / as a start path and no -maxdepth  (walks every mount, times out)
   * docker [object] prune, unless prefixed DOCKER_PRUNE_OK=1
   * rm / unlink / shred / mv / truncate on a path under /dev
+  * a check (tsc, vitest, pytest, eslint, npm test ...) piped into head -0 /
+    tail -n 0, which throws away its result and its exit status
+  * systemctl show with no -p, or -p Environment, unless piped into
+    grep/rg/sed/awk (prints every Environment= secret)
+  * a cat with no file, heredoc, here-string, < redirect or pipe feeding it
+    (reads the tool's stdin until the time limit)
   * a commit message or PR/issue body read from a fixed name under /tmp or
     /var/tmp (git commit -F, gh pr|issue create|edit|comment|review
     --body-file/-F); a `$f` (mktemp) path or `-` (stdin) is allowed
@@ -239,6 +245,99 @@ def _check_dev_file(argv):
     return None
 
 
+_ZERO_COUNT = re.compile(r"^(?:-[nc]?0+|--(?:lines|bytes)=0+)$")
+_CHECK_TOOLS = {"tsc", "vitest", "jest", "pytest", "eslint", "mypy", "ruff",
+                "pyright", "mocha", "tox", "playwright"}
+_CHECK_PAIRS = {"npm": {"test", "t", "run", "exec"}, "pnpm": {"test", "run", "exec"},
+                "yarn": {"test", "run"}, "bun": {"test", "run"},
+                "cargo": {"test", "check", "build", "clippy"},
+                "go": {"test", "vet", "build"}}
+
+
+def _zero_count(argv):
+    if os.path.basename(argv[0]) not in ("head", "tail"):
+        return False
+    args = [str(a) for a in argv[1:]]
+    for i, a in enumerate(args):
+        if _ZERO_COUNT.match(a):
+            return True
+        if a in ("-n", "-c", "--lines", "--bytes") and i + 1 < len(args) \
+                and re.fullmatch(r"0+", args[i + 1]):
+            return True
+    return False
+
+
+def _runs_check(argv):
+    names = [os.path.basename(str(a)) for a in argv]
+    for i, a in enumerate(names):
+        if a in _CHECK_TOOLS:
+            return True
+        if a in _CHECK_PAIRS and i + 1 < len(names) and names[i + 1] in _CHECK_PAIRS[a]:
+            return True
+    return False
+
+
+def _check_zero_sink(argv):
+    up = getattr(argv, "upstream", None)
+    if up is None or not _zero_count(argv) or not _runs_check(up):
+        return None
+    return ("zero-output-sink",
+            "Piping a check (tsc, vitest, pytest, eslint, npm test) into `head -0` or "
+            "`tail -n 0` discards every line, and the pipeline's exit status becomes "
+            "head's, so the check leaves no result at all. To keep a long check's output "
+            "out of the transcript, capture it: `f=$(mktemp); npx tsc --noEmit > \"$f\" "
+            "2>&1; echo exit=$?; tail -20 \"$f\"`. If you did not mean to run the check, "
+            "drop it.")
+
+
+_SYSTEMCTL_FILTERS = {"grep", "egrep", "rg", "sed", "awk"}
+
+
+def _check_systemctl_show(argv):
+    if os.path.basename(argv[0]) != "systemctl":
+        return None
+    args = [str(a) for a in argv[1:]]
+    verb = next((a for a in args if not a.startswith("-")), None)
+    if verb != "show":
+        return None
+    props = set()
+    for i, a in enumerate(args):
+        if a in ("-p", "-P", "--property") and i + 1 < len(args):
+            props.update(args[i + 1].split(","))
+        elif a.startswith("--property="):
+            props.update(a.split("=", 1)[1].split(","))
+        elif re.fullmatch(r"-[pP].+", a):
+            props.update(a[2:].split(","))
+    if props and "Environment" not in props:
+        return None
+    down = getattr(argv, "downstream", None)
+    while down is not None:
+        if os.path.basename(str(down[0])) in _SYSTEMCTL_FILTERS:
+            return None
+        down = getattr(down, "downstream", None)
+    return ("systemctl-show-env",
+            "`systemctl show` without `-p`, or with `-p Environment`, prints every "
+            "Environment= value of the unit, secrets included. Name the properties you "
+            "need (`-p ActiveState,MainPID`), pipe Environment into a filter that selects "
+            "variables by name (`| tr ' ' '\\n' | grep '^NAME='`), or use "
+            "`-p EnvironmentFiles` for the file paths.")
+
+
+def _check_bare_cat(argv):
+    if os.path.basename(argv[0]) != "cat" or getattr(argv, "nested", True) \
+            or getattr(argv, "keyword", True):
+        return None
+    if getattr(argv, "stdin", True) or getattr(argv, "upstream", None) is not None:
+        return None
+    if any(str(a) != "-" and not str(a).startswith("-") for a in argv[1:]):
+        return None
+    return ("bare-cat",
+            "This `cat` has no input (no file, heredoc, here-string, `<` or pipe), so it "
+            "reads the tool's stdin forever and the call hangs until the tool time limit. "
+            "To write a file use one `cat > file <<'EOF'` heredoc; to empty a file use "
+            "`: > file`.")
+
+
 _GH_BODY_CMDS = {("pr", "create"), ("pr", "edit"), ("pr", "comment"), ("pr", "review"),
                  ("issue", "create"), ("issue", "edit"), ("issue", "comment")}
 _GIT_OPT_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
@@ -316,11 +415,13 @@ def _check_shared_tmp_msg_file(argv):
 def evaluate(command, env, cwd):
     """Return (label, reason) for the first rail the command trips, else None."""
     home = env.get("HOME") or None
-    for argv in bashcmd.commands(command, keep_assigns=True):
+    for argv in bashcmd.stages(command):
         for hit in (_check_pkill(argv), _check_orm(argv),
                     _check_rm(argv, env, home, cwd), _check_git_push(argv, cwd),
                     _check_find_root(argv), _check_docker_prune(argv),
-                    _check_dev_file(argv), _check_shared_tmp_msg_file(argv)):
+                    _check_dev_file(argv), _check_zero_sink(argv),
+                    _check_systemctl_show(argv), _check_bare_cat(argv),
+                    _check_shared_tmp_msg_file(argv)):
             if hit:
                 return hit
     return None

@@ -15,7 +15,9 @@ a command line into the commands that would actually execute:
     VAR=value assignments.
 
 `commands(cmd)` returns a list of argv lists (of `Word`, a str subclass whose
-value is the unquoted text). It is best-effort: on anything it cannot parse it
+value is the unquoted text). `stages(cmd)` returns the same commands as
+`Stage` lists that also record their own stdin redirect and the command piped
+into them and out of them, for rails that depend on how a command is fed. It is best-effort: on anything it cannot parse it
 returns what it has, and rails fail open.
 """
 from __future__ import annotations
@@ -77,6 +79,21 @@ def _match_paren(s: str, i: int) -> int:
     return n
 
 
+class Seg(list):
+    """A parsed segment (a list of Word) plus what feeds it.
+
+    stdin    -- it has a `<`, `<<` or `<<<` redirect of its own
+    upstream -- the Seg piped into it at the same nesting level, else None
+    nested   -- it came from a $(...), `...` or <(...) body
+    keyword  -- a shell keyword (do, then, {, ...) came before it, so a
+                redirect on the enclosing compound command may feed it"""
+    stdin: bool = False
+    upstream: "Seg | None" = None
+    downstream: "Seg | None" = None
+    nested: bool = False
+    keyword: bool = False
+
+
 def _parse(s: str, depth: int = 0) -> list[list[Word]]:
     segs: list[list[Word]] = []
     if depth > _MAX_DEPTH:
@@ -85,7 +102,9 @@ def _parse(s: str, depth: int = 0) -> list[list[Word]]:
     i = 0
     cur: list[Word] = []
     buf: list[str] = []
-    state = {"inword": False, "glob": False, "skip": False}
+    state = {"inword": False, "glob": False, "skip": False, "stdin": False,
+             "kw": False}
+    link: dict = {"last": None, "piped": False}
     heredocs: list[tuple[str, bool]] = []
 
     def put(text: str) -> None:
@@ -104,14 +123,32 @@ def _parse(s: str, depth: int = 0) -> list[list[Word]]:
             state["skip"] = False
             return
         if not cur and raw in _KEYWORDS:
+            state["kw"] = True
             return
         cur.append(Word(raw, glob))
 
-    def end_seg() -> None:
+    def end_seg(sep: str = "") -> None:
         nonlocal cur
         end_word()
         if cur:
-            segs.append(cur)
+            seg = Seg(cur)
+            seg.stdin = state["stdin"]
+            seg.nested = depth > 0
+            seg.keyword = state["kw"]
+            if link["piped"] and link["last"] is not None:
+                seg.upstream = link["last"]
+                link["last"].downstream = seg
+            link["last"] = seg
+            link["piped"] = False
+            segs.append(seg)
+        state["stdin"] = False
+        state["kw"] = False
+        # An empty segment (`( cat )`, keywords only, the newline after a
+        # trailing `|`) keeps a pending pipe link.
+        if sep in ("|", "|&"):
+            link["piped"] = True
+        elif sep and sep not in ("(", ")", "\n"):
+            link["piped"] = False
         cur = []
 
     def sub(inner: str) -> None:
@@ -193,7 +230,7 @@ def _parse(s: str, depth: int = 0) -> list[list[Word]]:
             i += 1
             continue
         if c == "\n":
-            end_seg()
+            end_seg("\n")
             i += 1
             while heredocs and i <= n:
                 delim, strip = heredocs.pop(0)
@@ -217,6 +254,8 @@ def _parse(s: str, depth: int = 0) -> list[list[Word]]:
                 state["inword"] = False
             else:
                 end_word()
+            if c == "<":
+                state["stdin"] = True
             if s.startswith("<<", i) and not s.startswith("<<<", i):
                 i += 2
                 strip = i < n and s[i] == "-"
@@ -252,12 +291,14 @@ def _parse(s: str, depth: int = 0) -> list[list[Word]]:
             state["skip"] = True
             continue
         if c in ";|&":
-            end_seg()
-            while i < n and s[i] in ";|&":
-                i += 1
+            j = i
+            while j < n and s[j] in ";|&":
+                j += 1
+            end_seg(s[i:j])
+            i = j
             continue
         if c in "()":
-            end_seg()
+            end_seg(c)
             i += 1
             continue
         if c in "*?[":
@@ -353,6 +394,68 @@ def commands(cmd: str, _depth: int = 0, keep_assigns: bool = False) -> list[list
                     break
         elif name == "eval" and len(argv) > 1:
             out.extend(commands(" ".join(str(a) for a in argv[1:]), _depth + 1, keep_assigns))
+    return out
+
+
+class Stage(list):
+    """A command as `stages()` returns it: argv with wrappers stripped, plus
+    how it is fed and where its output goes.
+
+    stdin      -- it has its own `<`, `<<` or `<<<` redirect
+    upstream   -- the Stage piped into it, else None
+    downstream -- the Stage it pipes into, else None
+    nested     -- it runs inside $(...), `...`, <(...) or a `bash -c` payload
+    keyword    -- it follows a shell keyword (do, then, {), so it may be fed by
+                  a redirect on the compound command around it
+    assigns    -- VAR=value words stripped from its front"""
+    stdin: bool = False
+    upstream: "Stage | None" = None
+    downstream: "Stage | None" = None
+    nested: bool = False
+    keyword: bool = False
+    assigns: list[str] = []
+
+
+def stages(cmd: str, _depth: int = 0) -> list[Stage]:
+    """Like `commands(cmd, keep_assigns=True)`, but each argv also says what
+    feeds it and what it feeds (see `Stage`). A stage whose argv strips to
+    nothing (a bare assignment) is dropped and breaks its pipe link."""
+    out: list[Stage] = []
+    if not isinstance(cmd, str) or _depth > _MAX_DEPTH:
+        return out
+    made: dict[int, Stage] = {}
+    segs = _parse(cmd)
+    for seg in segs:
+        argv = _strip_prefix(seg)
+        if not argv:
+            continue
+        st = Stage(argv)
+        st.assigns = [str(w) for w in seg[:len(seg) - len(argv)] if _ASSIGN.match(w)]
+        st.stdin = bool(getattr(seg, "stdin", False))
+        st.nested = _depth > 0 or bool(getattr(seg, "nested", False))
+        st.keyword = bool(getattr(seg, "keyword", False))
+        made[id(seg)] = st
+    for seg in segs:
+        st = made.get(id(seg))
+        if st is None:
+            continue
+        up = getattr(seg, "upstream", None)
+        down = getattr(seg, "downstream", None)
+        st.upstream = made.get(id(up)) if up is not None else None
+        st.downstream = made.get(id(down)) if down is not None else None
+    for seg in segs:
+        st = made.get(id(seg))
+        if st is None:
+            continue
+        out.append(st)
+        name = os.path.basename(st[0])
+        if name in _SHELLS:
+            for k, a in enumerate(st[1:], 1):
+                if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", a) and k + 1 < len(st):
+                    out.extend(stages(str(st[k + 1]), _depth + 1))
+                    break
+        elif name == "eval" and len(st) > 1:
+            out.extend(stages(" ".join(str(a) for a in st[1:]), _depth + 1))
     return out
 
 

@@ -278,6 +278,69 @@ def test_keep_assigns_records_prefix():
     assert type(plain) is list
 
 
+# ---- segmenter: stages() records what feeds each command ---------------
+
+def _w(st):
+    return [str(w) for w in st] if st is not None else None
+
+
+def test_stages_links_pipes_and_stdin():
+    a, b = bashcmd.stages("npx tsc --noEmit 2>&1 | head -0")
+    assert _w(a) == ["npx", "tsc", "--noEmit"] and _w(a.downstream) == ["head", "-0"]
+    assert _w(b.upstream) == ["npx", "tsc", "--noEmit"] and b.downstream is None
+    (c,) = bashcmd.stages("cat > f <<'EOF'\nbody\nEOF")
+    assert c.stdin and c.upstream is None
+    x, y = bashcmd.stages("a || b")
+    assert y.upstream is None and x.downstream is None
+    p, q = bashcmd.stages("git log |\n  head -5")
+    assert q.upstream is p
+    e, f = bashcmd.stages("echo x | ( cat )")
+    assert _w(f.upstream) == ["echo", "x"]
+    _, inner = bashcmd.stages("bash -c 'cat'")
+    assert inner.nested
+    (g,) = [s for s in bashcmd.stages("while read l; do cat; done < f") if s[0] == "cat"]
+    assert g.keyword
+
+
+def test_stages_matches_commands():
+    cmd = "A=1 sudo docker ps; x=$(git log | head) && bash -c 'rm -f y'"
+    assert [_w(s) for s in bashcmd.stages(cmd)] == \
+        [[str(w) for w in a] for a in bashcmd.commands(cmd)]
+    assert bashcmd.stages("A=1 docker ps")[0].assigns == ["A=1"]
+
+
+# ---- rails: zero-output sink, systemctl show Environment, bare cat -----
+
+@pytest.mark.parametrize("cmd", [
+    "npx tsc --noEmit -p . 2>/dev/null | head -0",
+    "npm test | tail -n 0", "pytest -q | head -n 0", "npx vitest run | head --lines=0",
+    "cargo test 2>&1 | tail -c0",
+    "systemctl show lomin-gateway", "systemctl show x -p Environment",
+    "sudo systemctl --user show x --property=Environment,MainPID",
+    "systemctl show x | tr ' ' '\\n'",
+    "cat", "cat > out.txt", "cat -", "ls; cat >> f", "true && cat -n",
+    "npx tsc --noEmit |\n  head -0", "ls\ncat",
+])
+def test_pipe_rails_deny(cmd, env, ws):
+    assert ev(cmd, env, ws) is not None, cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "ls | head -0", "npx tsc --noEmit | head -20", "pytest -q | tail -5",
+    "npx tsc --noEmit > out.log 2>&1",
+    "systemctl show x -p ActiveState,MainPID", "systemctl show x -pMainPID",
+    "systemctl show x -p Environment | grep -c FOO",
+    "systemctl show x | tr ' ' '\\n' | rg '^HOME='", "systemctl status x",
+    "rg 'systemctl show x' notes.md", "echo 'cat'",
+    "cat f", "cat > f <<'EOF'\nx\nEOF", "cat <<< hi", "cat < f", "echo x | cat",
+    "echo x | ( cat )", "v=$(cat)", "while read l; do cat; done < f",
+    "git log | cat -n", "systemctl show x |\n  grep FOO", "echo x |\n  cat",
+    "git log --oneline |\n  head -5",
+])
+def test_pipe_rails_allow(cmd, env, ws):
+    assert ev(cmd, env, ws) is None, cmd
+
+
 # ---- rail: commit message / PR body from a fixed shared /tmp name ------
 
 @pytest.mark.parametrize("cmd", [
