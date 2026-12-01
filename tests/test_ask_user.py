@@ -429,7 +429,10 @@ def test_listing_pending_asks_is_read_only_and_filtered_by_agent(ags):
         assert [a["ask_id"] for a in got["asks"]] == [ask_id]
         assert got["asks"][0]["status"] == "pending"
         again = await (await h.client.get("/ask?agent=amos", headers=h.auth())).json()
-        assert again == got, "listing must not consume or change the ask"
+        # expires_in counts down live, so two reads a millisecond apart differ.
+        strip = lambda r: [{k: v for k, v in a.items() if k != "expires_in"} for a in r["asks"]]
+        assert strip(again) == strip(got), "listing must not consume or change the ask"
+        assert again["asks"][0]["expires_in"] <= got["asks"][0]["expires_in"]
         other = await (await h.client.get("/ask?agent=nobody", headers=h.auth())).json()
         assert other == {"asks": []}
         everyone = await (await h.client.get("/ask", headers=h.auth())).json()
