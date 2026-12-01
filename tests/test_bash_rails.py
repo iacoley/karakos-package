@@ -240,3 +240,39 @@ def test_force_push_of_head_on_a_feature_branch_is_allowed(env, tmp_path):
 def test_plain_push_of_head_on_main_is_not_a_force_push(env, tmp_path):
     repo = _repo_on(tmp_path, "main")
     assert ev("git push origin HEAD", env, repo) is None
+
+
+# ---- rails: find /, docker prune, /dev files ----------------------------
+
+@pytest.mark.parametrize("cmd", [
+    "find / -name foo", "find /", "find -L / -name x", "sudo find / -type f",
+    "timeout 60 find / -name x", "bash -c 'find / -name x'", "find /etc / -name x",
+    "docker system prune -af", "docker image prune", "docker prune",
+    "docker -H tcp://h:2375 volume prune -f", "sudo docker builder prune",
+    "OTHER=1 docker system prune", "ssh_cmd=$(docker system prune -f)",
+    "rm -f /dev/sda", "mv out.log /dev/null", "truncate -s 0 /dev/null",
+    "shred /dev/sdb1", "unlink /dev/null", "rm -rf /dev",
+])
+def test_new_rails_deny(cmd, env, ws):
+    assert ev(cmd, env, ws) is not None, cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "find / -maxdepth 2 -name x", "find /etc -name x", "find . -name x",
+    "rg 'find / -name x' notes.md", 'echo "docker system prune"',
+    "cat <<'EOF'\nfind / -name x\ndocker system prune\nrm /dev/sda\nEOF",
+    "docker system df", "docker image ls", "docker ps",
+    "DOCKER_PRUNE_OK=1 docker system prune -f",
+    "sudo DOCKER_PRUNE_OK=1 docker image prune",
+    "rm -f out.log 2>/dev/null", "cmd > /dev/null 2>&1", "mv a b",
+    "rm -f ./dev/x", "grep -c x /dev/stdin",
+])
+def test_new_rails_allow(cmd, env, ws):
+    assert ev(cmd, env, ws) is None, cmd
+
+
+def test_keep_assigns_records_prefix():
+    (argv,) = bashcmd.commands("A=1 B=2 docker ps", keep_assigns=True)
+    assert [str(w) for w in argv] == ["docker", "ps"] and argv.assigns == ["A=1", "B=2"]
+    (plain,) = bashcmd.commands("A=1 docker ps")
+    assert type(plain) is list

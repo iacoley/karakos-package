@@ -268,6 +268,11 @@ def _parse(s: str, depth: int = 0) -> list[list[Word]]:
     return segs
 
 
+class Argv(list):
+    """An argv list that also carries the assignments stripped from its front."""
+    assigns: list[str] = []
+
+
 _ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 # wrapper -> (options that consume a value, number of leading positionals to skip)
@@ -324,8 +329,11 @@ def _strip_prefix(argv: list[Word]) -> list[Word]:
     return argv
 
 
-def commands(cmd: str, _depth: int = 0) -> list[list[Word]]:
-    """Every command that `cmd` would execute, as argv lists, wrappers stripped."""
+def commands(cmd: str, _depth: int = 0, keep_assigns: bool = False) -> list[list[Word]]:
+    """Every command that `cmd` would execute, as argv lists, wrappers stripped.
+
+    With keep_assigns=True each argv is returned as an `Argv` (a list) whose
+    `.assigns` holds the VAR=value words stripped from in front of it."""
     out: list[list[Word]] = []
     if not isinstance(cmd, str) or _depth > _MAX_DEPTH:
         return out
@@ -333,15 +341,18 @@ def commands(cmd: str, _depth: int = 0) -> list[list[Word]]:
         argv = _strip_prefix(seg)
         if not argv:
             continue
+        if keep_assigns:
+            argv = Argv(argv)
+            argv.assigns = [str(w) for w in seg[:len(seg) - len(argv)] if _ASSIGN.match(w)]
         out.append(argv)
         name = os.path.basename(argv[0])
         if name in _SHELLS:
             for k, a in enumerate(argv[1:], 1):
                 if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", a) and k + 1 < len(argv):
-                    out.extend(commands(str(argv[k + 1]), _depth + 1))
+                    out.extend(commands(str(argv[k + 1]), _depth + 1, keep_assigns))
                     break
         elif name == "eval" and len(argv) > 1:
-            out.extend(commands(" ".join(str(a) for a in argv[1:]), _depth + 1))
+            out.extend(commands(" ".join(str(a) for a in argv[1:]), _depth + 1, keep_assigns))
     return out
 
 

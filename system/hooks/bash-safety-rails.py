@@ -10,6 +10,9 @@ Denies commands that have destroyed data or killed unrelated processes:
     of the workspace; a target that cannot be resolved (unset variable, glob,
     command substitution) is denied too
   * git push --force (or a +refspec) to main/master
+  * find with / as a start path and no -maxdepth  (walks every mount, times out)
+  * docker [object] prune, unless prefixed DOCKER_PRUNE_OK=1
+  * rm / unlink / shred / mv / truncate on a path under /dev
 
 Matches in command position only (see lib/bashcmd.py): text inside quotes,
 echo arguments, rg patterns and heredoc data never triggers a rail. Every deny
@@ -167,12 +170,80 @@ def _check_git_push(argv, cwd):
     return None
 
 
+_FIND_NO_PATH_OPTS = {"-H", "-L", "-P"}
+
+
+def _check_find_root(argv):
+    if os.path.basename(argv[0]) != "find":
+        return None
+    args = [str(a) for a in argv[1:]]
+    i = 0
+    while i < len(args) and (args[i] in _FIND_NO_PATH_OPTS or args[i].startswith("-D")
+                             or args[i].startswith("-O")):
+        i += 2 if args[i] == "-D" else 1
+    starts = []
+    while i < len(args) and not args[i].startswith(("-", "(", "!")):
+        starts.append(args[i])
+        i += 1
+    if "/" not in starts or "-maxdepth" in args:
+        return None
+    return ("find-root",
+            "`find /` walks the whole filesystem (network and Windows mounts included) "
+            "and is usually killed at the tool time limit with no output. Search a named "
+            "directory (`find <dir> ...`, or `rg --files <dir>`), or add `-maxdepth N` if "
+            "you really must start at /.")
+
+
+_DOCKER_PRUNE_OBJECTS = {"image", "system", "volume", "container", "builder",
+                         "network", "buildx"}
+_DOCKER_OPT_WITH_VALUE = {"-H", "--host", "-c", "--context", "--config",
+                          "-l", "--log-level"}
+
+
+def _check_docker_prune(argv):
+    if os.path.basename(argv[0]) != "docker":
+        return None
+    args = [str(a) for a in argv[1:]]
+    j = 0
+    while j < len(args) and args[j].startswith("-"):
+        j += 2 if args[j] in _DOCKER_OPT_WITH_VALUE else 1
+    rest = args[j:j + 2]
+    if not (rest[:1] == ["prune"]
+            or (len(rest) == 2 and rest[0] in _DOCKER_PRUNE_OBJECTS and rest[1] == "prune")):
+        return None
+    if "DOCKER_PRUNE_OK=1" in getattr(argv, "assigns", []):
+        return None
+    return ("docker-prune",
+            "`docker ... prune` deletes images, volumes, containers or build cache, which "
+            "can be a running service's only rollback, so it needs the owner's OK first. "
+            "See what it would free with `docker system df`. For an approved prune, prefix "
+            "the call with DOCKER_PRUNE_OK=1 and say whose OK it is.")
+
+
+_DEV_WRITERS = {"rm", "unlink", "shred", "mv", "truncate"}
+
+
+def _check_dev_file(argv):
+    if os.path.basename(argv[0]) not in _DEV_WRITERS:
+        return None
+    for a in argv[1:]:
+        a = str(a)
+        if a == "/dev" or a.startswith("/dev/"):
+            return ("dev-file",
+                    "Removing, moving, truncating or shredding a device file under /dev is "
+                    "blocked: it can take a disk, a terminal or /dev/null itself away from "
+                    "every process on the host. Point the command at a regular file.")
+    return None
+
+
 def evaluate(command, env, cwd):
     """Return (label, reason) for the first rail the command trips, else None."""
     home = env.get("HOME") or None
-    for argv in bashcmd.commands(command):
+    for argv in bashcmd.commands(command, keep_assigns=True):
         for hit in (_check_pkill(argv), _check_orm(argv),
-                    _check_rm(argv, env, home, cwd), _check_git_push(argv, cwd)):
+                    _check_rm(argv, env, home, cwd), _check_git_push(argv, cwd),
+                    _check_find_root(argv), _check_docker_prune(argv),
+                    _check_dev_file(argv)):
             if hit:
                 return hit
     return None
