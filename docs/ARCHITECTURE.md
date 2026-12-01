@@ -561,7 +561,9 @@ idempotent. See [EXTENDING.md](EXTENDING.md#prompts).
 
 - **Rate-limit breaker** (`lib/rate_limits.py`): the CLI reports headroom in-band;
   the state is keyed by **window type** (`five_hour`, `seven_day`, ...), never by
-  agent. An open breaker defers every row, human included.
+  agent. An open breaker defers every row, human included. A model-scoped
+  window (`seven_day_overage_included`, one model's allowance spent) never
+  opens it, because the other models still serve.
 - **Token budget** (`lib/token_budget.py`): per agent, input plus output tokens
   over a trailing four hours across all its shards; a pause lasts at least
   `token_budget_min_pause_s`.

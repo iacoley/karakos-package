@@ -20,6 +20,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The rate-limit breaker no longer pauses every agent when one model's allowance is spent. A rejected `seven_day_overage_included` window ("You've reached your <model> limit") binds only that model while the others still serve, so `breaker_state` now ignores it; account windows (`five_hour`, `seven_day`, ...) pause as before. `lib/rate_limits.py`, `MODEL_SCOPED_TYPES`.
 - An agent turn no longer desyncs when one stream-json line (a large tool
   result, e.g. parallel mail and Drive searches) exceeds 64 KiB: the agent
   subprocess is spawned with a 64 MiB stdout line limit. Reply for that turn

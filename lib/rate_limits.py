@@ -21,6 +21,14 @@ RESET_MARGIN_S = 30
 KNOWN_STATUSES = frozenset({"allowed", "allowed_warning", "rejected"})
 UNKNOWN_TYPE = "unknown"
 
+# Rejections that bind ONE model, not the account. The CLI reports a spent
+# per-model allowance (for example "You've reached your <model> limit. Switch
+# to another model", apiError model_requires_usage_credits) as a rejected
+# `seven_day_overage_included` window, while every other model on the same
+# account still serves. Pausing dispatch on it stops the whole fleet for hours
+# over one model, so the breaker ignores these types.
+MODEL_SCOPED_TYPES = frozenset({"seven_day_overage_included"})
+
 BreakerState = namedtuple("BreakerState", "paused until types")
 
 
@@ -194,14 +202,24 @@ def _pause_end(row, now: float) -> Optional[float]:
     return end if end > now else None
 
 
+def is_model_scoped(rate_limit_type) -> bool:
+    """True when a window type binds only the model that made the call."""
+    return (isinstance(rate_limit_type, str)
+            and rate_limit_type.strip().lower() in MODEL_SCOPED_TYPES)
+
+
 def breaker_state(rows, now) -> BreakerState:
-    """Paused while any window type is rejecting. `overage_status` is not the
-    signal; `allowed` for a type clears only that type."""
+    """Paused while any account window type is rejecting. `overage_status` is
+    not the signal; `allowed` for a type clears only that type. Model-scoped
+    types (MODEL_SCOPED_TYPES) never pause: other models still serve."""
     ends = {}
     for r in rows or ():
+        t = _type_name(_field(r, "rate_limit_type"))
+        if is_model_scoped(t):
+            continue
         end = _pause_end(r, now)
         if end is not None:
-            ends[_type_name(_field(r, "rate_limit_type"))] = end
+            ends[t] = end
     if not ends:
         return BreakerState(False, None, [])
     return BreakerState(True, max(ends.values()), sorted(ends))

@@ -182,3 +182,28 @@ def test_round_trip_one_percent_weekly(tmp_path):
         await rl.upsert_windows(db, rl.parse_event(info, NOW), NOW)
         return rl.weekly_utilization(list((await read(db)).values()), NOW)
     assert with_db(tmp_path, go) == 1.0
+
+
+# ── model-scoped rejections: one model's allowance spent, the account still serves ──
+
+def test_model_scoped_rejection_does_not_pause():
+    b = rl.breaker_state([row("seven_day_overage_included", "rejected", NOW + 3600)], NOW)
+    assert b == rl.BreakerState(False, None, [])
+
+
+def test_model_scoped_rejection_leaves_a_real_pause_alone():
+    rows = [row("five_hour", "rejected", NOW + 900),
+            row("seven_day_overage_included", "rejected", NOW + 86400)]
+    b = rl.breaker_state(rows, NOW)
+    assert b.paused and b.types == ["five_hour"]
+    assert b.until == NOW + 900 + rl.RESET_MARGIN_S
+
+
+def test_account_window_rejection_still_pauses():
+    assert rl.breaker_state([row("seven_day", "rejected", NOW + 900)], NOW).paused
+
+
+def test_model_scoped_type_match_ignores_case_and_space():
+    assert rl.is_model_scoped(" Seven_Day_Overage_Included ")
+    assert not rl.is_model_scoped("seven_day")
+    assert not rl.is_model_scoped(None)
