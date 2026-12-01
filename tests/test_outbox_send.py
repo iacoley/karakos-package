@@ -502,6 +502,19 @@ def test_b2_real_text_containing_pass_is_posted(ags, text):
     assert result == "msg-1" and fake.bodies[0]["content"] == text
 
 
+@pytest.mark.parametrize("durable", [True, False])
+def test_credential_link_is_masked_before_post(ags, caplog, durable):
+    token = "AbCdEfGhIjKlMnOpQrSt12"
+    with caplog.at_level(logging.WARNING):
+        result, fake = post(ags, [200], content=f"Enroll here: https://t.example.com/enroll?t={token}",
+                            dead_letter=durable)
+    assert result == "msg-1"
+    body = fake.bodies[0]["content"]
+    assert token not in body and "enroll?t=[redacted]" in body
+    warned = [r.getMessage() for r in caplog.records if "masked before post" in r.getMessage()]
+    assert warned and "credential-url" in warned[0] and token not in warned[0]
+
+
 def test_b2_empty_payload_makes_no_call(ags):
     ags.http_session = FakeDiscord()
     assert asyncio.run(ags.post_discord_payload("amos", "555", {"content": "  \n"})) is None

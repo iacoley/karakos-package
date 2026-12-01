@@ -18,6 +18,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `GET /ask?agent=NAME` lists the questions still waiting for a click (read-only, bearer-authenticated; an agent with nothing pending gets an empty list). It lets a test harness find a pending blocking ask and press a button. Tier 1: `bin/agent-server.py`, `handle_ask_list`; `AskRegistry.pending` in `bin/ask_handler.py`.
 
+- A Discord post no longer carries a credential: `post_to_discord` masks the token in a one-time enroll, invite, reset, magic or claim link or a `token=`-style query value, a labelled password/PIN line's value, token shapes and registered secret values, in the text and in embeds, before the post (`post_guard.redact_secrets`). One WARNING names the kinds, never the value. Tier 1: `bin/agent-server.py`.
+
 ### Fixed
 
 - The rate-limit breaker no longer pauses every agent when one model's allowance is spent. A rejected `seven_day_overage_included` window ("You've reached your <model> limit") binds only that model while the others still serve, so `breaker_state` now ignores it; account windows (`five_hour`, `seven_day`, ...) pause as before. `lib/rate_limits.py`, `MODEL_SCOPED_TYPES`.

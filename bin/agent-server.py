@@ -2346,6 +2346,15 @@ async def post_to_discord(agent: str, channel_id: str, content: str,
         content, dead_letter and ux.embeds and not ux.suppress_embeds)
 
     rendered, _ = tengwar.render_for_discord(prose)
+    # Credentials never reach a channel: a one-time link's token, a labelled
+    # password line, a token shape or a registered secret value is masked
+    # (post_guard.redact_secrets). The log names the kinds, never the value.
+    rendered, secret_hits = post_guard.redact_secrets(rendered)
+    if embeds:
+        embeds, embed_hits = post_guard.redact_secrets_value(embeds)
+        secret_hits = sorted(set(secret_hits) | set(embed_hits))
+    if secret_hits:
+        log.warning(f"masked before post ({', '.join(secret_hits)}) agent={agent} channel={channel_id}")
     ok, reason = post_guard.post_decision(rendered)
     if not ok:
         if not embeds:

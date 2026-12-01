@@ -667,7 +667,12 @@ Hard delete is not an agent action. `taskboard.delete` tombstones a task with
   message not addressed to it: a heuristic tier, and an optional small-model
   classifier tier that fails closed (`lib/reply_gate_config.py`,
   `lib/reply_classifier.py`). `lib/post_guard.py` keeps empty text and the
-  `PASS` convention reply out of channels.
+  `PASS` convention reply out of channels, and `post_to_discord` masks
+  credentials before a post with `post_guard.redact_secrets`: the token in a
+  credential-bearing URL (one-time enroll, invite, reset, magic or claim links,
+  and `token=`-style query values), a labelled password/PIN line's value,
+  `lib/redact.py`'s token shapes and its registered secret values. The log
+  names the kinds of hit, never the value.
 - **Outbox.** Replies are written to `data/outbox/outbox.db` before they are
   sent (`lib/outbox.py`). A row is `pending`, `sending`, `delivered`, `dead` or
   `discarded`; failures retry with exponential backoff (5 s times three per
