@@ -452,3 +452,48 @@ def test_stages_loop_cond():
         'while [ -n "$(pgrep -f x)" ]; do sleep 1; done; ls')}
     assert st["pgrep"].loop_cond and st["["].loop_cond
     assert not st["sleep"].loop_cond and not st["ls"].loop_cond
+
+
+# ---- env-dump ----------------------------------------------------------
+
+@pytest.mark.parametrize("cmd", [
+    "cat config/.env",
+    "head -5 .env",
+    "tail .env.production",
+    "grep TOKEN config/.env",
+    "grep -e KEY -A2 config/.env",
+    "rg KEY /srv/app/.env.local",
+    "sed -n 1,5p config/.env",
+    "awk -F= '{print $2}' config/.env",
+    "cat config/.env | sort",
+    "bash -c 'cat config/.env'",
+    'echo "$(cat config/.env)"',
+])
+def test_env_dump_denied(cmd, env, ws):
+    hit = ev(cmd, env, ws)
+    assert hit and hit[0] == "env-dump"
+
+
+@pytest.mark.parametrize("cmd", [
+    "cat config/.env.example",
+    "grep -c '^GH_TOKEN=' config/.env",
+    "grep -l KEY config/.env",
+    "rg -q KEY config/.env",
+    "cat config/.env | wc -l",
+    "sha256sum config/.env",
+    'gh api -H "Authorization: $(grep ^T= config/.env | cut -d= -f2-)" /user',
+    "sed -i 's/^A=.*/A=1/' config/.env",
+    "cat .envrc",
+    "echo .env",
+    "rg -n 'config/.env' docs/",
+    "grep -rn .env docs",
+    "ls -la config/.env",
+])
+def test_env_dump_allowed(cmd, env, ws):
+    assert ev(cmd, env, ws) is None
+
+
+def test_stage_subst_marks_substitution_not_shell_payload():
+    by_name = {s[0]: s for s in bashcmd.stages("x \"$(cat a)\"; bash -c 'head b'")}
+    assert by_name["cat"].subst
+    assert not by_name["head"].subst and by_name["head"].nested

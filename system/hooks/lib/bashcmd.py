@@ -426,6 +426,8 @@ class Stage(list):
     keyword    -- it follows a shell keyword (do, then, {), so it may be fed by
                   a redirect on the compound command around it
     loop_cond  -- it runs in a while/until condition (before the loop's `do`)
+    subst      -- it runs inside $(...), `...` or <(...) (not a `bash -c`
+                  payload), so its stdout feeds the enclosing command
     assigns    -- VAR=value words stripped from its front"""
     stdin: bool = False
     upstream: "Stage | None" = None
@@ -433,6 +435,7 @@ class Stage(list):
     nested: bool = False
     keyword: bool = False
     loop_cond: bool = False
+    subst: bool = False
     assigns: list[str] = []
 
 
@@ -455,6 +458,7 @@ def stages(cmd: str, _depth: int = 0) -> list[Stage]:
         st.nested = _depth > 0 or bool(getattr(seg, "nested", False))
         st.keyword = bool(getattr(seg, "keyword", False))
         st.loop_cond = bool(getattr(seg, "loop_cond", False))
+        st.subst = bool(getattr(seg, "nested", False))
         made[id(seg)] = st
     for seg in segs:
         st = made.get(id(seg))

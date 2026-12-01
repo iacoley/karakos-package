@@ -21,6 +21,9 @@ Denies commands that have destroyed data or killed unrelated processes:
     grep/rg/sed/awk (prints every Environment= secret)
   * a cat with no file, heredoc, here-string, < redirect or pipe feeding it
     (reads the tool's stdin until the time limit)
+  * printing a .env file (cat/head/tail/sed/awk/jq ... on .env or
+    .env.<name>, or grep/rg that prints its lines), unless piped into
+    wc or a hash; .env.example/.sample/.template/.dist are allowed
   * a commit message or PR/issue body read from a fixed name under /tmp or
     /var/tmp (git commit -F, git commit -m "$(cat /tmp/...)", gh pr|issue
     create|edit|comment|review --body-file/-F); a `$f` (mktemp) path or `-`
@@ -360,6 +363,104 @@ def _check_bare_cat(argv):
             "`: > file`.")
 
 
+# A dotenv file holds every credential the install has (config/.env).
+_ENV_FILE = re.compile(r"^\.env(?:\.[\w.-]+)?$")
+_ENV_FILE_OK = {".env.example", ".env.sample", ".env.template", ".env.dist"}
+_ENV_DUMP_CMDS = {"cat", "head", "tail", "less", "more", "bat", "strings", "xxd",
+                  "od", "nl", "tac", "sed", "awk", "cut", "base64", "jq", "sort",
+                  "uniq", "tee", "column", "fold", "rev", "paste", "tr", "diff"}
+_ENV_GREP_CMDS = {"grep", "egrep", "fgrep", "rg", "ag"}
+_ENV_PIPE_OK = {"wc", "sha256sum", "sha1sum", "md5sum"}
+# grep/rg short options that take a value: the rest of the cluster is that value.
+_GREP_VALUE_OPTS = set("efmABCgtTdDjM")
+
+
+def _env_file_arg(args):
+    for a in args:
+        a = str(a)
+        if a.startswith("-"):
+            continue
+        base = os.path.basename(a)
+        if _ENV_FILE.match(base) and base not in _ENV_FILE_OK:
+            return True
+    return False
+
+
+def _grep_operands(args):
+    """grep/rg file operands: positional words minus the pattern, which is the
+    first positional unless -e/-f/--regexp/--file gave it."""
+    pos, given, skip, ended = [], False, False, False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        if ended or not a.startswith("-") or a == "-":
+            pos.append(a)
+        elif a == "--":
+            ended = True
+        elif a.startswith("--"):
+            if a.split("=", 1)[0] in ("--regexp", "--file"):
+                given = True
+                skip = "=" not in a
+        else:
+            for k, ch in enumerate(a[1:], 1):
+                if ch in "ef":
+                    given = True
+                    skip = k == len(a) - 1
+                    break
+                if ch in _GREP_VALUE_OPTS:
+                    skip = k == len(a) - 1
+                    break
+    return pos if given else pos[1:]
+
+
+def _grep_prints_lines(args):
+    for a in args:
+        a = str(a)
+        if a == "--":
+            break
+        if a in ("--files-with-matches", "--files-without-match", "--count", "--quiet"):
+            return False
+        if a.startswith("-") and not a.startswith("--"):
+            for ch in a[1:]:
+                if ch in "lLcq":
+                    return False
+                if ch in _GREP_VALUE_OPTS:
+                    break
+    return True
+
+
+def _check_env_dump(argv):
+    name = os.path.basename(argv[0])
+    hit = ("env-dump",
+           "This command would print a .env file into the transcript, and a .env holds "
+           "the install's credentials. Check a key is set with `grep -c '^NAME=' "
+           "config/.env` (or `grep -l`), compare with `sha256sum`, and pass a value to "
+           "the command that needs it without printing it: "
+           "`cmd --token \"$(grep '^NAME=' config/.env | cut -d= -f2-)\"`.")
+    if name in ("echo", "printf"):
+        # echo "$(cat .env)" prints what the substitution read.
+        for w in argv[1:]:
+            for body in getattr(w, "subs", ()):
+                if any(_env_file_arg(st[1:]) for st in bashcmd.stages(body)):
+                    return hit
+        return None
+    if name not in _ENV_DUMP_CMDS and name not in _ENV_GREP_CMDS:
+        return None
+    if getattr(argv, "subst", False):
+        return None  # its output feeds the enclosing command, not the transcript
+    args = [str(a) for a in argv[1:]]
+    if not _env_file_arg(_grep_operands(args) if name in _ENV_GREP_CMDS else args):
+        return None
+    if name == "sed" and any(re.fullmatch(r"-[A-Za-z]*i.*|--in-place(=.*)?", a) for a in args):
+        return None
+    if name in _ENV_GREP_CMDS and not _grep_prints_lines(args):
+        return None
+    down = getattr(argv, "downstream", None)
+    if down is not None and os.path.basename(str(down[0])) in _ENV_PIPE_OK:
+        return None
+    return hit
+
 _GH_BODY_CMDS = {("pr", "create"), ("pr", "edit"), ("pr", "comment"), ("pr", "review"),
                  ("issue", "create"), ("issue", "edit"), ("issue", "comment")}
 _GIT_OPT_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
@@ -457,7 +558,7 @@ def evaluate(command, env, cwd):
                     _check_rm(argv, env, home, cwd), _check_git_push(argv, cwd),
                     _check_find_root(argv), _check_docker_prune(argv),
                     _check_dev_file(argv), _check_zero_sink(argv),
-                    _check_systemctl_show(argv), _check_bare_cat(argv),
+                    _check_systemctl_show(argv), _check_bare_cat(argv), _check_env_dump(argv),
                     _check_shared_tmp_msg_file(argv)):
             if hit:
                 return hit
