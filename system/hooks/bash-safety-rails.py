@@ -22,8 +22,9 @@ Denies commands that have destroyed data or killed unrelated processes:
   * a cat with no file, heredoc, here-string, < redirect or pipe feeding it
     (reads the tool's stdin until the time limit)
   * a commit message or PR/issue body read from a fixed name under /tmp or
-    /var/tmp (git commit -F, gh pr|issue create|edit|comment|review
-    --body-file/-F); a `$f` (mktemp) path or `-` (stdin) is allowed
+    /var/tmp (git commit -F, git commit -m "$(cat /tmp/...)", gh pr|issue
+    create|edit|comment|review --body-file/-F); a `$f` (mktemp) path or `-`
+    (stdin) is allowed
 
 Matches in command position only (see lib/bashcmd.py): text inside quotes,
 echo arguments, rg patterns and heredoc data never triggers a rail. Every deny
@@ -384,10 +385,20 @@ def _fixed_shared_tmp(word):
     return path.startswith(("/tmp/", "/var/tmp/"))
 
 
+# A $(...) or `...` body that reads a fixed /tmp name: `cat /tmp/m`, `< /tmp/m`.
+_SHARED_TMP_READ = re.compile(r"""\s*(?:cat\s+|<\s*)["']?/(?:var/)?tmp/[^$)"'\s]+""")
+
+
+def _reads_shared_tmp(word):
+    """True when a substitution in `word` reads a literal /tmp or /var/tmp file."""
+    return any(_SHARED_TMP_READ.match(body) for body in getattr(word, "subs", ()))
+
+
 def _check_shared_tmp_msg_file(argv):
     name = os.path.basename(argv[0])
     words = list(argv[1:])
     vals = []
+    msgs = []  # -m / --message values, checked for $(cat /tmp/...)
 
     def nxt(k):
         return words[k + 1] if k + 1 < len(words) else ""
@@ -407,6 +418,10 @@ def _check_shared_tmp_msg_file(argv):
                 vals.append(bashcmd.Word(words[k].raw[len("--file="):]))
             elif f:
                 vals.append(bashcmd.Word(words[k].raw[len(t) - len(f):]))
+            elif t == "--message" or re.fullmatch(r"-[A-Za-z]*m", t):
+                msgs.append(nxt(k))
+            elif t.startswith("--message=") or re.fullmatch(r"-m.+", t, re.S):
+                msgs.append(words[k])
     elif name == "gh":
         if len(words) < 2 or (str(words[0]), str(words[1])) not in _GH_BODY_CMDS:
             return None
@@ -423,7 +438,8 @@ def _check_shared_tmp_msg_file(argv):
                 vals.append(bashcmd.Word(words[k].raw[len(t) - len(f):]))
     else:
         return None
-    if not any(v and _fixed_shared_tmp(v) for v in vals):
+    if not (any(v and _fixed_shared_tmp(v) for v in vals)
+            or any(m and _reads_shared_tmp(m) for m in msgs)):
         return None
     return ("shared-tmp-msg-file",
             "A commit message or PR/issue body read from a fixed name under /tmp or "

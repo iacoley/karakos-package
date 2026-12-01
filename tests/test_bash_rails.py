@@ -373,6 +373,38 @@ def test_shared_tmp_msg_file_allows(cmd, env, ws):
     assert ev(cmd, env, ws) is None, cmd
 
 
+@pytest.mark.parametrize("cmd", [
+    'git commit -m "$(cat /tmp/msg.md)"', "git commit -m \"$(cat '/tmp/m')\"",
+    'git commit -am "$(cat /var/tmp/m)"', 'git commit --message "$(< /tmp/m)"',
+    'git commit --message="$(cat /tmp/m)"', 'git commit -m"$(cat /tmp/m)"',
+    'git commit -m "fix: x" -m "$(cat /tmp/body)"', "git commit -m `cat /tmp/m`",
+    'git -C repo commit -m "$(cat /tmp/m)" && git push',
+    """bash -c 'git commit -m "$(cat /tmp/m)"'""",
+])
+def test_shared_tmp_cat_in_commit_message_denies(cmd, env, ws):
+    hit = ev(cmd, env, ws)
+    assert hit is not None and hit[0] == "shared-tmp-msg-file", (cmd, hit)
+
+
+@pytest.mark.parametrize("cmd", [
+    'f=$(mktemp); git commit -m "$(cat "$f")"', 'git commit -m "$(cat msg.md)"',
+    'git commit -m "$(cat $TMPDIR/m)"', 'git commit -m "see $(cat /tmpdir/m)"',
+    'git commit -m "$(git log -1 --format=%s)"', 'git log -m "$(cat /tmp/m)"',
+    'echo "$(cat /tmp/m)"', 'x="$(cat /tmp/m)"; git commit -m "$x"',
+    'git commit -m "short subject"',
+])
+def test_shared_tmp_cat_in_commit_message_allows(cmd, env, ws):
+    assert ev(cmd, env, ws) is None, cmd
+
+
+def test_word_subs_keep_substitution_bodies():
+    cmds = bashcmd.commands('git commit -m "a $(cat /tmp/m) b `date`" -m plain')
+    argv = next(c for c in cmds if c[0] == "git")
+    assert argv[3].subs == ("cat /tmp/m", "date")
+    assert argv[5].subs == ()
+    assert bashcmd.Word("x").subs == ()
+
+
 # ---- rail: while/until loop on pgrep -f -----------------------------------
 
 @pytest.mark.parametrize("cmd", [

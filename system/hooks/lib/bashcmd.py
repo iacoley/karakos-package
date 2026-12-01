@@ -37,16 +37,22 @@ _MAX_DEPTH = 6
 
 
 class Word(str):
-    """An argv word. str value = unquoted text; extra attributes below."""
+    """An argv word. str value = unquoted text; extra attributes below.
+
+    raw  -- the text with literal `$`/`~` and substitutions encoded
+    glob -- it holds an unquoted glob character
+    subs -- the source text of each $(...), `...` or <(...) in it, in order"""
     raw: str
     glob: bool
+    subs: tuple
 
-    def __new__(cls, raw: str, glob: bool = False):
+    def __new__(cls, raw: str, glob: bool = False, subs: tuple = ()):
         obj = super().__new__(
             cls, raw.replace(_LIT_DOLLAR, "$").replace(_LIT_TILDE, "~").replace(_CMDSUB, "$(...)")
         )
         obj.raw = raw
         obj.glob = glob
+        obj.subs = tuple(subs)
         return obj
 
 
@@ -109,6 +115,7 @@ def _parse(s: str, depth: int = 0, cond: bool = False) -> list[list[Word]]:
              "kw": False, "cond": cond}
     link: dict = {"last": None, "piped": False}
     heredocs: list[tuple[str, bool]] = []
+    subs: list[str] = []            # substitution bodies in the current word
 
     def put(text: str) -> None:
         buf.append(text)
@@ -119,6 +126,8 @@ def _parse(s: str, depth: int = 0, cond: bool = False) -> list[list[Word]]:
             return
         raw = "".join(buf)
         buf.clear()
+        word_subs = tuple(subs)
+        subs.clear()
         glob = state["glob"]
         state["inword"] = False
         state["glob"] = False
@@ -132,7 +141,7 @@ def _parse(s: str, depth: int = 0, cond: bool = False) -> list[list[Word]]:
             elif raw in ("do", "done"):
                 state["cond"] = False
             return
-        cur.append(Word(raw, glob))
+        cur.append(Word(raw, glob, word_subs))
 
     def end_seg(sep: str = "") -> None:
         nonlocal cur
@@ -160,6 +169,7 @@ def _parse(s: str, depth: int = 0, cond: bool = False) -> list[list[Word]]:
         cur = []
 
     def sub(inner: str) -> None:
+        subs.append(inner)
         segs.extend(_parse(inner, depth + 1, state["cond"]))
 
     while i < n:
