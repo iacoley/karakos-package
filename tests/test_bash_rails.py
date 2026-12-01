@@ -371,3 +371,52 @@ def test_shared_tmp_msg_file_denies(cmd, env, ws):
 ])
 def test_shared_tmp_msg_file_allows(cmd, env, ws):
     assert ev(cmd, env, ws) is None, cmd
+
+
+# ---- rail: while/until loop on pgrep -f -----------------------------------
+
+@pytest.mark.parametrize("cmd", [
+    'while pgrep -f "npm ci" >/dev/null; do sleep 3; done; tail -3 build.log',
+    'until ! pgrep -f "npm ci"; do sleep 2; done',
+    "while ! pgrep -f server.js; do sleep 1; done",
+    "while pgrep -af node >/dev/null; do sleep 1; done",
+    "while pgrep -fl node; do sleep 1; done",
+    "while pgrep --full node; do sleep 1; done",
+    'npm ci & while pgrep -f "npm ci" >/dev/null; do sleep 3; done',
+    "cd /tmp && while pgrep -x -f foo; do sleep 1; done",
+    'while [ -n "$(pgrep -f foo)" ]; do sleep 1; done',
+    "while test -n \"`pgrep -f foo`\"; do sleep 1; done",
+    "bash -c 'while pgrep -f foo; do sleep 1; done'",
+    "timeout 60 bash -c 'while pgrep -f foo; do sleep 1; done'",
+    "while pgrep -f foo\ndo\n  sleep 1\ndone",
+    "while true; pgrep -f foo; do sleep 1; done",
+])
+def test_pgrep_loop_denies(cmd, env, ws):
+    hit = ev(cmd, env, ws)
+    assert hit is not None and hit[0] == "pgrep-f-loop", (cmd, hit)
+
+
+@pytest.mark.parametrize("cmd", [
+    "bin/wait-for.sh \"! pgrep -f 'npm ci'\" --timeout 60",
+    "rg 'while pgrep -f' NOTES.md",
+    'echo "while pgrep -f x; do"',
+    "cat <<'EOF'\nwhile pgrep -f x; do sleep 1; done\nEOF",
+    "pgrep -f foo",
+    "while pgrep node; do sleep 1; done",
+    "while pgrep -x node; do sleep 1; done",
+    "while true; do echo hi; done; pgrep -f foo",
+    "while sleep 1; do pgrep -f foo; done",
+    "for p in $(pgrep -f foo); do echo $p; done",
+    "if pgrep -f foo; then echo up; fi",
+    "while pgrep -- -f; do sleep 1; done",
+])
+def test_pgrep_loop_allows(cmd, env, ws):
+    hit = ev(cmd, env, ws)
+    assert hit is None or hit[0] != "pgrep-f-loop", (cmd, hit)
+
+
+def test_stages_loop_cond():
+    st = {s[0]: s for s in bashcmd.stages(
+        'while [ -n "$(pgrep -f x)" ]; do sleep 1; done; ls')}
+    assert st["pgrep"].loop_cond and st["["].loop_cond
+    assert not st["sleep"].loop_cond and not st["ls"].loop_cond

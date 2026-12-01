@@ -86,15 +86,18 @@ class Seg(list):
     upstream -- the Seg piped into it at the same nesting level, else None
     nested   -- it came from a $(...), `...` or <(...) body
     keyword  -- a shell keyword (do, then, {, ...) came before it, so a
-                redirect on the enclosing compound command may feed it"""
+                redirect on the enclosing compound command may feed it
+    loop_cond -- it runs in a while/until condition, between the keyword and
+                its `do` (a $(...) body there counts too)"""
     stdin: bool = False
     upstream: "Seg | None" = None
     downstream: "Seg | None" = None
     nested: bool = False
     keyword: bool = False
+    loop_cond: bool = False
 
 
-def _parse(s: str, depth: int = 0) -> list[list[Word]]:
+def _parse(s: str, depth: int = 0, cond: bool = False) -> list[list[Word]]:
     segs: list[list[Word]] = []
     if depth > _MAX_DEPTH:
         return segs
@@ -103,7 +106,7 @@ def _parse(s: str, depth: int = 0) -> list[list[Word]]:
     cur: list[Word] = []
     buf: list[str] = []
     state = {"inword": False, "glob": False, "skip": False, "stdin": False,
-             "kw": False}
+             "kw": False, "cond": cond}
     link: dict = {"last": None, "piped": False}
     heredocs: list[tuple[str, bool]] = []
 
@@ -124,6 +127,10 @@ def _parse(s: str, depth: int = 0) -> list[list[Word]]:
             return
         if not cur and raw in _KEYWORDS:
             state["kw"] = True
+            if raw in ("while", "until"):
+                state["cond"] = True
+            elif raw in ("do", "done"):
+                state["cond"] = False
             return
         cur.append(Word(raw, glob))
 
@@ -135,6 +142,7 @@ def _parse(s: str, depth: int = 0) -> list[list[Word]]:
             seg.stdin = state["stdin"]
             seg.nested = depth > 0
             seg.keyword = state["kw"]
+            seg.loop_cond = state["cond"]
             if link["piped"] and link["last"] is not None:
                 seg.upstream = link["last"]
                 link["last"].downstream = seg
@@ -152,7 +160,7 @@ def _parse(s: str, depth: int = 0) -> list[list[Word]]:
         cur = []
 
     def sub(inner: str) -> None:
-        segs.extend(_parse(inner, depth + 1))
+        segs.extend(_parse(inner, depth + 1, state["cond"]))
 
     while i < n:
         c = s[i]
@@ -407,12 +415,14 @@ class Stage(list):
     nested     -- it runs inside $(...), `...`, <(...) or a `bash -c` payload
     keyword    -- it follows a shell keyword (do, then, {), so it may be fed by
                   a redirect on the compound command around it
+    loop_cond  -- it runs in a while/until condition (before the loop's `do`)
     assigns    -- VAR=value words stripped from its front"""
     stdin: bool = False
     upstream: "Stage | None" = None
     downstream: "Stage | None" = None
     nested: bool = False
     keyword: bool = False
+    loop_cond: bool = False
     assigns: list[str] = []
 
 
@@ -434,6 +444,7 @@ def stages(cmd: str, _depth: int = 0) -> list[Stage]:
         st.stdin = bool(getattr(seg, "stdin", False))
         st.nested = _depth > 0 or bool(getattr(seg, "nested", False))
         st.keyword = bool(getattr(seg, "keyword", False))
+        st.loop_cond = bool(getattr(seg, "loop_cond", False))
         made[id(seg)] = st
     for seg in segs:
         st = made.get(id(seg))

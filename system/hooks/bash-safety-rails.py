@@ -5,6 +5,8 @@ bash-safety-rails.py — PreToolUse (Bash) safety rails.
 Denies commands that have destroyed data or killed unrelated processes:
 
   * pkill -f / --full            (matches full command lines, kills bystanders)
+  * a while/until loop whose condition runs pgrep -f / --full (it matches
+    the tool's own shell, so the loop never ends)
   * ORM data-loss flags          (prisma --accept-data-loss / --force-reset)
   * rm -r on /, $HOME, $WORKSPACE_ROOT, $WORKSPACE_ROOT/.git, or any ancestor
     of the workspace; a target that cannot be resolved (unset variable, glob,
@@ -54,6 +56,25 @@ def _check_pkill(argv):
                     "pkill -f matches against full command lines and can kill unrelated "
                     "processes, including this agent's own. Use `pkill <exact-process-name>` "
                     "or find the PID with `pgrep` and `kill <pid>`.")
+    return None
+
+
+def _check_pgrep_loop(argv):
+    if os.path.basename(argv[0]) != "pgrep" or not getattr(argv, "loop_cond", False):
+        return None
+    for a in argv[1:]:
+        a = str(a)
+        if a == "--":
+            break
+        if a == "--full" or re.fullmatch(r"-[A-Za-z0-9]*f[A-Za-z0-9]*", a):
+            return ("pgrep-f-loop",
+                    "A while/until loop on `pgrep -f` never ends from a tool call: "
+                    "`pgrep -f` matches full command lines, including the tool's own "
+                    "`bash -c` shell, which contains the pattern. Use "
+                    "`bin/wait-for.sh \"! pgrep -f '<pattern>'\" --timeout <secs>` "
+                    "(it filters its own processes out of pgrep), or, if you started "
+                    "the process, wait on its PID (`wait $pid`). A bracket pattern "
+                    "such as `pgrep -f '[n]pm ci'` also avoids the self-match.")
     return None
 
 
@@ -416,7 +437,7 @@ def evaluate(command, env, cwd):
     """Return (label, reason) for the first rail the command trips, else None."""
     home = env.get("HOME") or None
     for argv in bashcmd.stages(command):
-        for hit in (_check_pkill(argv), _check_orm(argv),
+        for hit in (_check_pkill(argv), _check_pgrep_loop(argv), _check_orm(argv),
                     _check_rm(argv, env, home, cwd), _check_git_push(argv, cwd),
                     _check_find_root(argv), _check_docker_prune(argv),
                     _check_dev_file(argv), _check_zero_sink(argv),
