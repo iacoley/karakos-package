@@ -497,3 +497,51 @@ def test_stage_subst_marks_substitution_not_shell_payload():
     by_name = {s[0]: s for s in bashcmd.stages("x \"$(cat a)\"; bash -c 'head b'")}
     assert by_name["cat"].subst
     assert not by_name["head"].subst and by_name["head"].nested
+
+
+# ---- session cookie ----------------------------------------------------
+
+def _cookie(user="admin", ts=1796170000):
+    import base64
+    import hashlib
+    import hmac
+    data = f"{user}:{ts}"
+    sig = hmac.new(b"test-secret", data.encode(), hashlib.sha256).hexdigest()
+    return base64.b64encode(f"{data}:{sig}".encode()).decode()
+
+
+@pytest.mark.parametrize("shape", [
+    "echo {c} | base64 -d",
+    "curl -H 'Cookie: karakos_session={c}' http://localhost:3000/api/agents",
+    "curl -b karakos_session={c} http://localhost:3000/",
+    "python3 -c \"import base64; print(base64.b64decode('{c}'))\"",
+    "rg -n {c} logs/",
+])
+def test_session_cookie_denied(shape, env, ws):
+    hit = ev(shape.format(c=_cookie()), env, ws)
+    assert hit and hit[0] == "session-cookie"
+
+
+def test_session_cookie_urlsafe_and_other_users_denied(env, ws):
+    c = _cookie(user="ops.team-2").replace("+", "-").replace("/", "_").rstrip("=")
+    assert ev(f"echo {c}", env, ws)[0] == "session-cookie"
+
+
+@pytest.mark.parametrize("cmd", [
+    "sha256sum f && echo " + "ab" * 32,
+    "echo " + "QUJD" * 20,
+    "git show 3ab6c47e3b8d627d6744479483916b466cd3ea44",
+    "curl -b karakos_session=\"$COOKIE\" http://localhost:3000/",
+    "printf %s \"$COOKIE\" | base64 -d | cut -d: -f2",
+])
+def test_session_cookie_negative(cmd, env, ws):
+    assert ev(cmd, env, ws) is None
+
+
+def test_session_cookie_redacted_in_log(env, ws):
+    c = _cookie()
+    out = run_hook("bash-safety-rails.py", f"echo {c} | base64 -d", env, ws)
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+    log = (ws / "logs" / "blocked-bash.jsonl").read_text()
+    assert c not in log and "[REDACTED-COOKIE]" in log
+    assert c not in out["hookSpecificOutput"]["permissionDecisionReason"]

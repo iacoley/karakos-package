@@ -28,8 +28,12 @@ Denies commands that have destroyed data or killed unrelated processes:
     /var/tmp (git commit -F, git commit -m "$(cat /tmp/...)", gh pr|issue
     create|edit|comment|review --body-file/-F); a `$f` (mktemp) path or `-`
     (stdin) is allowed
+  * a literal dashboard session cookie, base64(user:epoch:hmac-hex), anywhere
+    in the command text, quoted or not (pasting it back puts the credential
+    in the transcript again); the logged command has the cookie redacted
 
-Matches in command position only (see lib/bashcmd.py): text inside quotes,
+Matches in command position only (see lib/bashcmd.py), except the session
+cookie rail, which scans the raw text: text inside quotes,
 echo arguments, rg patterns and heredoc data never triggers a rail. Every deny
 appends a JSONL line to $WORKSPACE_ROOT/logs/blocked-bash.jsonl.
 
@@ -38,6 +42,7 @@ Wired by bin/hooks-sync.py into config/claude-settings.json.
 """
 from __future__ import annotations
 
+import base64
 import os
 import re
 import subprocess
@@ -550,9 +555,63 @@ def _check_shared_tmp_msg_file(argv):
             "`gh ... --body-file -`), or use `f=$(mktemp)` and pass \"$f\".")
 
 
+_COOKIE_REASON = (
+    "This command contains a literal dashboard session cookie, base64(user:epoch:hmac). "
+    "Typing it into a command puts the credential in the transcript again. Read what "
+    "you need from where it is stored (a file or variable) without printing the value, "
+    "for example decode it from a variable and print only the timestamp field."
+)
+_B64_RUN_RE = re.compile(r"[A-Za-z0-9+/=_-]{60,}")
+_COOKIE_PLAIN_RE = re.compile(r"^[A-Za-z0-9_.@-]+:\d{9,13}:[0-9a-f]{64}$")
+
+
+def _decodes_to_cookie(run):
+    s = run.strip("=")
+    if len(s) < 60:
+        return False
+    s = s.replace("-", "+").replace("_", "/")
+    s += "=" * (-len(s) % 4)
+    try:
+        text = base64.b64decode(s, validate=True).decode("ascii")
+    except Exception:
+        return False
+    return bool(_COOKIE_PLAIN_RE.match(text))
+
+
+def _cookie_runs(command):
+    """Substrings of the command that decode to a session cookie."""
+    out = []
+    for m in _B64_RUN_RE.finditer(command):
+        run = m.group(0)
+        # A `name=value` cookie header glues the name onto the value.
+        for cand in [run] + [p for p in run.split("=") if len(p) >= 60]:
+            if _decodes_to_cookie(cand):
+                out.append(cand)
+                break
+    return out
+
+
+def _check_session_cookie(command):
+    if _cookie_runs(command):
+        return ("session-cookie", _COOKIE_REASON)
+    return None
+
+
+def redact_cookies(command):
+    try:
+        for run in _cookie_runs(command):
+            command = command.replace(run, "[REDACTED-COOKIE]")
+    except Exception:
+        return "[REDACTED: redaction failed]"
+    return command
+
+
 def evaluate(command, env, cwd):
     """Return (label, reason) for the first rail the command trips, else None."""
     home = env.get("HOME") or None
+    hit = _check_session_cookie(command)
+    if hit:
+        return hit
     for argv in bashcmd.stages(command):
         for hit in (_check_pkill(argv), _check_pgrep_loop(argv), _check_orm(argv),
                     _check_rm(argv, env, home, cwd), _check_git_push(argv, cwd),
@@ -576,7 +635,7 @@ def main() -> None:
     except Exception:
         return
     if hit:
-        hookio.deny(hit[0], hit[1], command)
+        hookio.deny(hit[0], hit[1], redact_cookies(command))
 
 
 if __name__ == "__main__":
