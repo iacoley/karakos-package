@@ -365,7 +365,7 @@ def test_shared_tmp_msg_file_denies(cmd, env, ws):
     "git commit -F /tmpdir/m", "git log -F /tmp/x",
     "gh pr create --body-file -", 'gh pr create --body-file "$f"',
     "gh pr view 3 -F /tmp/b", "gh api -F body=@/tmp/b repos/o/r/issues",
-    "gh pr create -t /tmp/x -b body", 'echo "git commit -F /tmp/m"',
+    "gh pr create -t /tmp/x -B main --body-file -", 'echo "git commit -F /tmp/m"',
     "rg 'git commit -F /tmp/m' notes.md",
     "cat <<'EOF'\ngit commit -F /tmp/m\nEOF",
 ])
@@ -394,6 +394,40 @@ def test_shared_tmp_cat_in_commit_message_denies(cmd, env, ws):
     'git commit -m "short subject"',
 ])
 def test_shared_tmp_cat_in_commit_message_allows(cmd, env, ws):
+    assert ev(cmd, env, ws) is None, cmd
+
+
+# ---- rail: prose in argv (multi-line commit message, gh --body) ---------
+
+@pytest.mark.parametrize("cmd", [
+    'git commit -m "fix: x\n\nIt\'s the body"', "git commit -m 'subject\nbody'",
+    'git commit -m "subject" -m "body"', 'git commit -am "a\nb"',
+    'git commit --message "a\nb"', 'git commit --message="a\nb"',
+    'git commit -m"a\nb"', 'git -C repo commit -m "a\nb" && git push',
+    'git -c user.name=x commit -m one -m two', """bash -c 'git commit -m "a\nb"'""",
+    'gh pr create --title t --body "it\'s done"', "gh pr comment 3 -b ok",
+    'gh issue create -t t --body="x"', "gh pr review 9 -a -b lgtm",
+    "gh issue edit 4 -bok", "gh issue comment 4 --body x",
+    "gh pr edit 2 --body x",
+])
+def test_prose_in_argv_denies(cmd, env, ws):
+    hit = ev(cmd, env, ws)
+    assert hit is not None and hit[0] == "prose-in-argv", (cmd, hit)
+
+
+@pytest.mark.parametrize("cmd", [
+    'git commit -m "short subject"', "git commit -F - <<'EOF'\nsubject\n\nbody\nEOF",
+    'f=$(mktemp); git commit -F "$f"',
+    "git commit -m \"$(cat <<'EOF'\nsubject\n\nbody\nEOF\n)\"",
+    'git commit --amend --no-edit', 'git log -m "a\nb"',
+    'git commit -m "x" --allow-empty', 'echo "git commit -m one -m two"',
+    "rg 'gh pr create --body x' notes.md",
+    "cat <<'EOF'\ngit commit -m one -m two\nEOF",
+    "gh pr create --body-file -", 'gh pr create -t t -B main --body-file "$f"',
+    "gh pr view 3 --json body", "gh pr list -B main",
+    "gh api repos/o/r/issues -f body=x",
+])
+def test_prose_in_argv_allows(cmd, env, ws):
     assert ev(cmd, env, ws) is None, cmd
 
 

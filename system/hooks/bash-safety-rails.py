@@ -36,6 +36,10 @@ Denies commands that have destroyed data or killed unrelated processes:
     letters and digits) typed as a whole token anywhere in the command; a
     `$DOOR_PIN` variable is allowed, and every deny log line has the value
     redacted, whichever rail fired
+  * prose in argv: a git commit with a multi-line -m message or more than
+    one -m, or gh pr|issue create|edit|comment|review with --body/-b; an
+    apostrophe, parenthesis or backtick in the prose is read as shell syntax.
+    A single-line -m, a -m whose value is a $(...), and --body-file are allowed
 
 Matches in command position only (see lib/bashcmd.py), except the session
 cookie and PIN rails, which scan the raw text: text inside quotes,
@@ -560,6 +564,61 @@ def _check_shared_tmp_msg_file(argv):
             "`gh ... --body-file -`), or use `f=$(mktemp)` and pass \"$f\".")
 
 
+def _is_dynamic(word):
+    """True when the word holds a $(...) or `...` (its value is computed)."""
+    return bashcmd._CMDSUB in getattr(word, "raw", "")
+
+
+_GIT_COMMIT_PROSE_REASON = (
+    "A `git commit` with a multi-line -m message, or more than one -m, puts prose "
+    "on the shell command line, where an apostrophe, parenthesis or backtick in it "
+    "is read as shell syntax. Pass the message on stdin with "
+    "`git commit -F - <<'EOF'` (a quoted heredoc), or write it to `f=$(mktemp)` "
+    "and use `git commit -F \"$f\"`; never a fixed /tmp name. A single-line "
+    "`git commit -m \"short subject\"` is still allowed.")
+
+_GH_BODY_PROSE_REASON = (
+    "`gh pr|issue create|edit|comment|review` with --body/-b puts prose on the "
+    "shell command line, where an apostrophe, parenthesis or backtick in it is "
+    "read as shell syntax. Pass the text on stdin with `--body-file - <<'EOF'` "
+    "(a quoted heredoc), or write it to `f=$(mktemp)` and use "
+    "`--body-file \"$f\"`; never a fixed /tmp name.")
+
+
+def _check_prose_in_argv(argv):
+    name = os.path.basename(argv[0])
+    words = list(argv[1:])
+    if name == "git":
+        j = 0
+        while j < len(words) and str(words[j]).startswith("-"):
+            j += 2 if str(words[j]) in _GIT_OPT_WITH_VALUE else 1
+        if j >= len(words) or str(words[j]) != "commit":
+            return None
+        msgs = []
+        k = j + 1
+        while k < len(words):
+            t = str(words[k])
+            if t == "--message" or (re.fullmatch(r"-[A-Za-z]*m", t) and not t.startswith("--")):
+                k += 1
+                if k < len(words):
+                    msgs.append(words[k])
+            elif t.startswith("--message=") or re.fullmatch(r"-m.+", t, re.S):
+                msgs.append(words[k])
+            k += 1
+        if len(msgs) > 1 or any("\n" in str(m) and not _is_dynamic(m) for m in msgs):
+            return ("prose-in-argv", _GIT_COMMIT_PROSE_REASON)
+        return None
+    if name == "gh":
+        if len(words) < 2 or (str(words[0]), str(words[1])) not in _GH_BODY_CMDS:
+            return None
+        for w in words[2:]:
+            t = str(w)
+            if t in ("--body", "-b") or t.startswith("--body=") or (
+                    t.startswith("-b") and not t.startswith("--")):
+                return ("prose-in-argv", _GH_BODY_PROSE_REASON)
+    return None
+
+
 _COOKIE_REASON = (
     "This command contains a literal dashboard session cookie, base64(user:epoch:hmac). "
     "Typing it into a command puts the credential in the transcript again. Read what "
@@ -680,7 +739,7 @@ def evaluate(command, env, cwd):
                     _check_find_root(argv), _check_docker_prune(argv),
                     _check_dev_file(argv), _check_zero_sink(argv),
                     _check_systemctl_show(argv), _check_bare_cat(argv), _check_env_dump(argv),
-                    _check_shared_tmp_msg_file(argv)):
+                    _check_shared_tmp_msg_file(argv), _check_prose_in_argv(argv)):
             if hit:
                 return hit
     return None
