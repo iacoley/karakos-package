@@ -9,7 +9,9 @@ same for every such hook, and lives here:
   HTML entities (same length, so offsets survive) and drop markdown asterisks.
 - read_turn(path): (final reply, last user text, turn key) from a Claude Code
   JSONL transcript. The final reply is the assistant text after the last tool
-  result of the turn; the turn key identifies the last real user message.
+  result or Stop hook feedback of the turn; the turn key identifies the last
+  real user message.
+- turn_start(path): the timestamp of the last real user message, or None.
 - claim_block(name, session_id, turn_key): True the first time a hook asks to
   block a given turn, False after, so a hook never blocks the same turn twice.
   Markers live in $WORKSPACE_ROOT/state/<name>/ (or $STOP_HOOK_STATE_DIR/<name>).
@@ -23,6 +25,7 @@ import hashlib
 import json
 import os
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 _FENCE = re.compile(r"(```|~~~).*?(?:\1|\Z)", re.S)
@@ -75,7 +78,11 @@ def is_real_user(ev: dict) -> bool:
     if not texts:
         return False
     # The record a blocking Stop hook writes is the harness, not a new turn.
-    return not "\n".join(texts).lstrip().startswith("Stop hook feedback")
+    return not _is_stop_feedback(texts)
+
+
+def _is_stop_feedback(texts: list[str]) -> bool:
+    return "\n".join(texts).lstrip().startswith("Stop hook feedback")
 
 
 def read_events(path: Path, tail_bytes: int = 2_000_000) -> list[dict]:
@@ -123,7 +130,8 @@ def read_turn(transcript_path) -> tuple[str, str, str]:
     for ev in events[start + 1:]:
         role = ev.get("type") or (ev.get("message") or {}).get("role")
         content = _content(ev)
-        if role == "user" and _has_tool_result(content):
+        if role == "user" and (_has_tool_result(content) or _is_stop_feedback(_texts(content))):
+            # After a tool result, or a Stop hook's feedback, the reply starts again.
             reply = []
         elif role == "assistant":
             reply.extend(t for t in _texts(content) if t.strip())
@@ -132,6 +140,28 @@ def read_turn(transcript_path) -> tuple[str, str, str]:
         blob = json.dumps(_content(user_ev), sort_keys=True)
         key = "h:" + hashlib.sha1(blob.encode("utf-8", "replace")).hexdigest()
     return "\n\n".join(reply), user_text, key
+
+
+def turn_start(transcript_path) -> datetime | None:
+    """When the last real user message was sent (aware datetime), or None."""
+    try:
+        path = Path(transcript_path)
+        if not str(transcript_path) or not path.is_file():
+            return None
+        events = read_events(path)
+    except OSError:
+        return None
+    ts = None
+    for ev in events:
+        if is_real_user(ev):
+            ts = ev.get("timestamp")
+    if not ts:
+        return None
+    try:
+        t0 = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t0 if t0.tzinfo else t0.replace(tzinfo=timezone.utc)
 
 
 def _state_root() -> Path:

@@ -78,6 +78,10 @@
           {
             "type": "command",
             "command": "$WORKSPACE_ROOT/system/hooks/stop-weekday-check.py"
+          },
+          {
+            "type": "command",
+            "command": "$WORKSPACE_ROOT/system/hooks/stop-time-check.py"
           }
         ]
       }
