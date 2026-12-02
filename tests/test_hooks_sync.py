@@ -107,3 +107,11 @@ def test_merged_settings_have_exactly_one_inject_recall(ws):
     sync_mod.sync(ws)  # a second sync must not duplicate it
     cmds = commands(load(ws), "UserPromptSubmit")
     assert sum("inject-recall.py" in c for c in cmds) == 1
+
+
+def test_repeat_loop_stop_guard_wired_on_schedule_wakeup(ws):
+    sync_mod.sync(ws)
+    groups = [g for g in load(ws)["hooks"]["PreToolUse"] if g.get("matcher") == "ScheduleWakeup"]
+    assert len(groups) == 1
+    assert [h["command"] for h in groups[0]["hooks"]] == [
+        "$WORKSPACE_ROOT/system/hooks/block-repeat-loop-stop.py"]

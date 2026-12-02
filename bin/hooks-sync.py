@@ -44,6 +44,7 @@ def desired(cfg: dict) -> dict[str, list[dict]]:
             # One group for the file tools and Bash: a hook script is wired exactly once.
             {"matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash", "hooks": [_cmd("protected-paths-edit.py")]},
             {"matcher": "Bash", "hooks": bash},
+            {"matcher": "ScheduleWakeup", "hooks": [_cmd("block-repeat-loop-stop.py")]},
         ],
         "Stop": [
             {"hooks": [_cmd("stop-deferred-work.py"), _cmd("stop-weekday-check.py"),

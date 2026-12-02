@@ -66,6 +66,15 @@
             "command": "$WORKSPACE_ROOT/system/hooks/block-bare-ssh.py"
           }
         ]
+      },
+      {
+        "matcher": "ScheduleWakeup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$WORKSPACE_ROOT/system/hooks/block-repeat-loop-stop.py"
+          }
+        ]
       }
     ],
     "Stop": [

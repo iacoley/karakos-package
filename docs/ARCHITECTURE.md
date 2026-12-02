@@ -815,6 +815,7 @@ logs/                                  # named volume
 ├── agent-server.log  relay.log  scheduler.log  supervisord.log
 ├── health-alerts.log
 ├── blocked-bash.jsonl                 # commands the bash safety hooks denied
+├── blocked-repeat-loop-stop.jsonl     # repeated ScheduleWakeup stop calls denied
 ├── summarizer-audit.jsonl  git-events.jsonl  hook-events.log
 ├── agent-streams/<agent>_<ts>.jsonl   # raw stream-json, fed to the summarizer
 └── session-summaries/<agent>-<ts>.md
