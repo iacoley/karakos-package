@@ -31,9 +31,14 @@ Denies commands that have destroyed data or killed unrelated processes:
   * a literal dashboard session cookie, base64(user:epoch:hmac-hex), anywhere
     in the command text, quoted or not (pasting it back puts the credential
     in the transcript again); the logged command has the cookie redacted
+  * the literal value of a PIN, passcode or passphrase from config/.env (a
+    key with a PIN, PASSCODE or PASSPHRASE part, e.g. DOOR_PIN; 4-64 ASCII
+    letters and digits) typed as a whole token anywhere in the command; a
+    `$DOOR_PIN` variable is allowed, and every deny log line has the value
+    redacted, whichever rail fired
 
 Matches in command position only (see lib/bashcmd.py), except the session
-cookie rail, which scans the raw text: text inside quotes,
+cookie and PIN rails, which scan the raw text: text inside quotes,
 echo arguments, rg patterns and heredoc data never triggers a rail. Every deny
 appends a JSONL line to $WORKSPACE_ROOT/logs/blocked-bash.jsonl.
 
@@ -606,10 +611,67 @@ def redact_cookies(command):
     return command
 
 
+_SHORT_SECRET_KEY_PARTS = {"PIN", "PASSCODE", "PASSPHRASE"}
+_SHORT_SECRET_REASON = (
+    "This command contains the literal value of a PIN, passcode or passphrase from "
+    "config/.env. Typing it puts the value in argv and the transcript again. Pass it "
+    "from the file without typing it, e.g. `cmd \"$(grep '^DOOR_PIN=' config/.env | "
+    "cut -d= -f2-)\"`, or search by shape (`rg -n -o '\\b[0-9]{4}\\b' <file>`)."
+)
+
+
+def _short_secret_values(env):
+    """PIN/passcode/passphrase values from $WORKSPACE_ROOT/config/.env. Never raises."""
+    try:
+        root = (env or {}).get("WORKSPACE_ROOT")
+        if not root:
+            return []
+        lines = open(os.path.join(root, "config", ".env"), encoding="utf-8",
+                     errors="replace").read().splitlines()
+    except Exception:
+        return []
+    out = []
+    for line in lines:
+        s = line.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        key, _, val = s.partition("=")
+        key = key.strip().removeprefix("export ").strip().upper()
+        if not _SHORT_SECRET_KEY_PARTS.intersection(key.split("_")):
+            continue
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
+            val = val[1:-1]
+        if 4 <= len(val) <= 64 and val.isascii() and val.isalnum():
+            out.append(val)
+    return out
+
+
+def _short_secret_re(value):
+    return re.compile(r"(?<![A-Za-z0-9])" + re.escape(value) + r"(?![A-Za-z0-9])")
+
+
+def _check_short_secret(command, env):
+    if any(_short_secret_re(v).search(command) for v in _short_secret_values(env)):
+        return ("short-secret-literal", _SHORT_SECRET_REASON)
+    return None
+
+
+def redact(command, env):
+    """The command with session cookies and config/.env PIN values masked."""
+    command = redact_cookies(command)
+    try:
+        for v in _short_secret_values(env):
+            command = _short_secret_re(v).sub("[REDACTED-PIN]", command)
+    except Exception:
+        return "[REDACTED: redaction failed]"
+    return command
+
+
 def evaluate(command, env, cwd):
     """Return (label, reason) for the first rail the command trips, else None."""
     home = env.get("HOME") or None
-    hit = _check_session_cookie(command)
+    hit = _check_session_cookie(command) or _check_short_secret(command, env)
     if hit:
         return hit
     for argv in bashcmd.stages(command):
@@ -630,12 +692,13 @@ def main() -> None:
         return
     command = payload["tool_input"]["command"]
     cwd = payload.get("cwd") or os.getcwd()
+    env = dict(os.environ)
     try:
-        hit = evaluate(command, dict(os.environ), cwd)
+        hit = evaluate(command, env, cwd)
     except Exception:
         return
     if hit:
-        hookio.deny(hit[0], hit[1], redact_cookies(command))
+        hookio.deny(hit[0], hit[1], redact(command, env))
 
 
 if __name__ == "__main__":

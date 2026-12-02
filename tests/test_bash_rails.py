@@ -545,3 +545,78 @@ def test_session_cookie_redacted_in_log(env, ws):
     log = (ws / "logs" / "blocked-bash.jsonl").read_text()
     assert c not in log and "[REDACTED-COOKIE]" in log
     assert c not in out["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+# ---- PIN / passcode literal from config/.env -----------------------------
+
+@pytest.fixture
+def pin_env(env, ws):
+    (ws / "config").mkdir(exist_ok=True)
+    (ws / "config" / ".env").write_text(
+        "# comment\n"
+        "DOOR_PIN=4827\n"
+        "export ALARM_PASSCODE='k9Qz71'\n"
+        "VAULT_PASSPHRASE=\"Tr0ub4dor3x\"\n"
+        "SHIPPING_ZONE=5521\n"
+        "OPINION_SCORE=7788\n"
+        "SHORT_PIN=123\n"
+        "ODD_PIN=ab-cd-ef\n"
+        "DISCORD_TOKEN=abcdefgh12345678\n")
+    return env
+
+
+@pytest.mark.parametrize("cmd", [
+    "rg -n 4827 logs/",
+    "curl -d 'code=4827' http://lock.local/unlock",
+    "echo k9Qz71 | wc -c",
+    "python3 -c \"print('Tr0ub4dor3x')\"",
+    "cat <<'EOF' > note.txt\nthe pin is 4827\nEOF",
+])
+def test_short_secret_literal_denied(cmd, pin_env, ws):
+    hit = ev(cmd, pin_env, ws)
+    assert hit and hit[0] == "short-secret-literal"
+
+
+@pytest.mark.parametrize("cmd", [
+    "curl -d \"code=$DOOR_PIN\" http://lock.local/unlock",
+    "echo \"${ALARM_PASSCODE}\" | wc -c",
+    "grep -c DOOR_PIN config/.env",
+    "rg -n 48271 logs/",
+    "echo 14827",
+    "echo 123 ab-cd-ef",
+    "echo 5521 7788",
+    "echo abcdefgh12345678",
+    "lock-cli --code \"$(grep '^DOOR_PIN=' config/.env | cut -d= -f2-)\"",
+    "rg -n -o '\\b[0-9]{4}\\b' logs/door.log",
+])
+def test_short_secret_literal_negative(cmd, pin_env, ws):
+    assert ev(cmd, pin_env, ws) is None
+
+
+def test_short_secret_reason_example_is_allowed(pin_env, ws):
+    reason = ev("echo 4827", pin_env, ws)[1]
+    example = reason.split("e.g. `", 1)[1].split("`", 1)[0]
+    assert ev(example, pin_env, ws) is None
+
+
+def test_short_secret_no_env_file_fails_open(env, ws):
+    assert ev("echo 4827", env, ws) is None
+    assert ev("echo 4827", {"HOME": env["HOME"]}, ws) is None
+
+
+def test_short_secret_redacted_in_log(pin_env, ws):
+    out = run_hook("bash-safety-rails.py", "rg -n 4827 logs/", pin_env, ws)
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+    log = (ws / "logs" / "blocked-bash.jsonl").read_text()
+    assert "4827" not in log and "[REDACTED-PIN]" in log
+    assert "4827" not in out["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+def test_pin_redacted_when_another_rail_fires(pin_env, ws):
+    c = _cookie()
+    cmd = f"curl -b karakos_session={c} -d code=k9Qz71 http://localhost:3000/"
+    assert ev(cmd, pin_env, ws)[0] == "session-cookie"
+    out = run_hook("bash-safety-rails.py", cmd, pin_env, ws)
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+    log = (ws / "logs" / "blocked-bash.jsonl").read_text()
+    assert "k9Qz71" not in log and "[REDACTED-PIN]" in log
