@@ -74,6 +74,10 @@
           {
             "type": "command",
             "command": "$WORKSPACE_ROOT/system/hooks/stop-deferred-work.py"
+          },
+          {
+            "type": "command",
+            "command": "$WORKSPACE_ROOT/system/hooks/stop-weekday-check.py"
           }
         ]
       }

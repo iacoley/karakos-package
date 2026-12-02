@@ -46,7 +46,7 @@ def desired(cfg: dict) -> dict[str, list[dict]]:
             {"matcher": "Bash", "hooks": bash},
         ],
         "Stop": [
-            {"hooks": [_cmd("stop-deferred-work.py")]},
+            {"hooks": [_cmd("stop-deferred-work.py"), _cmd("stop-weekday-check.py")]},
         ],
     }
 
