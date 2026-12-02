@@ -82,6 +82,10 @@
           {
             "type": "command",
             "command": "$WORKSPACE_ROOT/system/hooks/stop-time-check.py"
+          },
+          {
+            "type": "command",
+            "command": "$WORKSPACE_ROOT/system/hooks/stop-tool-unavailable.py"
           }
         ]
       }

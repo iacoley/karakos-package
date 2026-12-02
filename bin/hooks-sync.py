@@ -47,7 +47,7 @@ def desired(cfg: dict) -> dict[str, list[dict]]:
         ],
         "Stop": [
             {"hooks": [_cmd("stop-deferred-work.py"), _cmd("stop-weekday-check.py"),
-                       _cmd("stop-time-check.py")]},
+                       _cmd("stop-time-check.py"), _cmd("stop-tool-unavailable.py")]},
         ],
     }
 
