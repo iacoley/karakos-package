@@ -654,3 +654,43 @@ def test_pin_redacted_when_another_rail_fires(pin_env, ws):
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
     log = (ws / "logs" / "blocked-bash.jsonl").read_text()
     assert "k9Qz71" not in log and "[REDACTED-PIN]" in log
+
+
+# ---- ssh remote commands ------------------------------------------------
+
+@pytest.mark.parametrize("cmd,label", [
+    ("ssh host 'systemctl show x'", "systemctl-show-env"),
+    ("ssh -p 22 -i key me@host systemctl show x", "systemctl-show-env"),
+    ("ssh -o ConnectTimeout=8 host 'systemctl show x -p Environment'", "systemctl-show-env"),
+    ("ssh host \"bash -c 'systemctl show x'\"", "systemctl-show-env"),
+    ("ssh host cat config/.env", "env-dump"),
+    ("timeout 5 ssh host 'tail -3 .env.prod'", "env-dump"),
+    ("ssh host 'docker system prune -f'", "docker-prune"),
+    ("ssh host 'find / -name x'", "find-root"),
+    ("ssh jump 'ssh host \"pkill -f worker\"'", "pkill-f"),
+    ("ssh -t -- host systemctl show x", "systemctl-show-env"),
+])
+def test_ssh_remote_command_denies(cmd, label, env, ws):
+    hit = ev(cmd, env, ws)
+    assert hit is not None and hit[0] == label, (cmd, hit)
+
+
+@pytest.mark.parametrize("cmd", [
+    "ssh host 'systemctl show x' | grep FOO",
+    "ssh host systemctl show x | tr ' ' '\\n' | rg '^HOME='",
+    "ssh host 'systemctl show x -p ActiveState,MainPID'",
+    "ssh host 'cat config/.env | wc -l'", "ssh host cat config/.env | sha256sum",
+    "ssh host 'DOCKER_PRUNE_OK=1 docker image prune -f'",
+    "ssh host", "ssh -p 22 host", "ssh host uptime", "ssh -l systemctl host uptime",
+    "echo 'ssh host systemctl show x'", "rg 'ssh host cat .env' notes.md",
+    "ssh host 'rm -rf $DIR'", "ssh host cat",
+])
+def test_ssh_remote_command_allows(cmd, env, ws):
+    assert ev(cmd, env, ws) is None, cmd
+
+
+def test_ssh_remote_command_parse():
+    st = bashcmd.stages("ssh -o A=b -p22 -A me@h 'ls -la' /tmp")[0]
+    assert rails._ssh_remote_command(st) == "ls -la /tmp"
+    assert rails._ssh_remote_command(bashcmd.stages("ssh -i k h")[0]) is None
+    assert rails._ssh_remote_command(bashcmd.stages("scp a h:b")[0]) is None

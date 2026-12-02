@@ -41,6 +41,11 @@ Denies commands that have destroyed data or killed unrelated processes:
     apostrophe, parenthesis or backtick in the prose is read as shell syntax.
     A single-line -m, a -m whose value is a $(...), and --body-file are allowed
 
+The remote command of `ssh [opts] host cmd...` (nested ssh included) is
+checked against the rails that hold on any host: pkill, the pgrep loop, ORM
+flags, find /, docker prune, /dev writes, systemctl show and .env printing.
+A local filter after ssh (`ssh h 'systemctl show x' | grep FOO`) counts.
+
 Matches in command position only (see lib/bashcmd.py), except the session
 cookie and PIN rails, which scan the raw text: text inside quotes,
 echo arguments, rg patterns and heredoc data never triggers a rail. Every deny
@@ -727,6 +732,66 @@ def redact(command, env):
     return command
 
 
+# ssh options that take the next word as their value (-p 22, -o Opt=v, -i key).
+_SSH_VALUED = set("bBcDEeFIiJLlmOopQRSWw")
+_MAX_SSH_DEPTH = 4
+
+
+def _ssh_remote_command(argv):
+    """The command an `ssh [opts] host cmd...` stage runs on the remote host,
+    joined with spaces the way ssh sends it, else None (login shell, no ssh)."""
+    if os.path.basename(str(argv[0])) != "ssh":
+        return None
+    args = [str(a) for a in argv[1:]]
+    pos = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if not pos and a == "--":
+            pos.extend(args[i + 1:])
+            break
+        if not pos and a.startswith("-") and len(a) > 1:
+            if len(a) == 2 and a[1] in _SSH_VALUED:
+                i += 1
+        else:
+            pos.append(a)
+        i += 1
+    if len(pos) < 2:
+        return None
+    return " ".join(pos[1:])
+
+
+def _remote_stages(argv, depth=0):
+    """Stages of an ssh stage's remote command, recursing into nested ssh. A
+    remote stage with no pipe of its own inherits the ssh stage's downstream:
+    its stdout comes back through ssh into that local pipe."""
+    if depth >= _MAX_SSH_DEPTH:
+        return []
+    remote = _ssh_remote_command(argv)
+    if remote is None:
+        return []
+    out = []
+    for st in bashcmd.stages(remote):
+        if getattr(st, "downstream", None) is None:
+            st.downstream = getattr(argv, "downstream", None)
+        out.append(st)
+        out.extend(_remote_stages(st, depth + 1))
+    return out
+
+
+def _remote_hit(argv):
+    """Rails that hold on the remote host too. rm, git push, bare cat, the /tmp
+    message file and prose-in-argv are left out: they resolve paths, a cwd or
+    stdin against this host, which an ssh payload does not share."""
+    for st in _remote_stages(argv):
+        for hit in (_check_pkill(st), _check_pgrep_loop(st), _check_orm(st),
+                    _check_find_root(st), _check_docker_prune(st), _check_dev_file(st),
+                    _check_systemctl_show(st), _check_env_dump(st)):
+            if hit:
+                return hit
+    return None
+
+
 def evaluate(command, env, cwd):
     """Return (label, reason) for the first rail the command trips, else None."""
     home = env.get("HOME") or None
@@ -734,6 +799,9 @@ def evaluate(command, env, cwd):
     if hit:
         return hit
     for argv in bashcmd.stages(command):
+        hit = _remote_hit(argv)
+        if hit:
+            return hit
         for hit in (_check_pkill(argv), _check_pgrep_loop(argv), _check_orm(argv),
                     _check_rm(argv, env, home, cwd), _check_git_push(argv, cwd),
                     _check_find_root(argv), _check_docker_prune(argv),
