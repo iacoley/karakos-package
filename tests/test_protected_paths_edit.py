@@ -189,3 +189,68 @@ def test_shipped_settings_wire_hook():
               if any(h["command"].endswith("protected-paths-edit.py") for h in g["hooks"])]
     assert len(groups) == 1
     assert groups[0]["matcher"] == "Edit|Write|MultiEdit|NotebookEdit|Bash"
+
+
+# ---- owner-approved edit grants (.karakos/edit-grants.jsonl) -----------------------
+
+def runh(root, payload):
+    return run(root, payload, agent="helper")
+
+
+def grant(root, agent="helper", paths=("config/*",), expires_at=None, ask_id="ask-abc"):
+    import time
+    f = root / ".karakos" / "edit-grants.jsonl"
+    f.parent.mkdir(exist_ok=True)
+    rec = {"agent": agent, "paths": list(paths), "approved_by": "1001", "ask_id": ask_id,
+           "granted_at": int(time.time()),
+           "expires_at": expires_at if expires_at is not None else int(time.time()) + 600}
+    with f.open("a") as fh:
+        fh.write(json.dumps(rec) + "\n")
+
+
+def test_tier1_denied_without_grant(root):
+    assert decision(runh(root, edit(root / "config" / "hooks.json")))["permissionDecision"] == "deny"
+
+
+def test_active_grant_allows_and_logs_ask_id(root):
+    grant(root)
+    res = runh(root, edit(root / "config" / "hooks.json"))
+    assert res.stdout == ""
+    (rec,) = log_lines(root)
+    assert (rec["decision"], rec["ask_id"], rec["tier"], rec["path"]) == \
+        ("granted", "ask-abc", 1, "config/hooks.json")
+
+
+def test_grant_does_not_cover_other_tier1_paths(root):
+    grant(root)
+    assert decision(runh(root, edit(root / "system" / "x.py")))["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize("kw", [
+    {"expires_at": 1},                       # expired
+    {"agent": "someone-else"},               # another agent's grant
+    {"paths": ("system/*",)},                # glob does not match
+])
+def test_grant_that_does_not_apply_is_denied(root, kw):
+    grant(root, **kw)
+    assert decision(runh(root, edit(root / "config" / "hooks.json")))["permissionDecision"] == "deny"
+
+
+def test_grant_file_never_editable_even_if_listed(root):
+    grant(root, paths=(".karakos/*", "*"))
+    res = runh(root, edit(root / ".karakos" / "edit-grants.jsonl"))
+    assert decision(res)["permissionDecision"] == "deny"
+    # but the same grant still opens its other matches
+    assert runh(root, edit(root / ".karakos" / "other.txt")).stdout == ""
+
+
+def test_unreadable_grant_file_means_no_grant(root):
+    (root / ".karakos").mkdir()
+    (root / ".karakos" / "edit-grants.jsonl").write_text("not json\n{}\n")
+    assert decision(runh(root, edit(root / "config" / "hooks.json")))["permissionDecision"] == "deny"
+
+
+def test_grant_in_bash_target(root):
+    grant(root)
+    assert runh(root, bash("sed -i s/a/b/ config/hooks.json", cwd=root)).stdout == ""
+    assert decision(runh(root, bash("sed -i s/a/b/ system/x.py", cwd=root)))["permissionDecision"] == "deny"

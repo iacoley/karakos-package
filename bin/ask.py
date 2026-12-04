@@ -18,6 +18,7 @@ Stdlib only. State: data/asks/<id>.json. Log: logs/ask.jsonl.
 import argparse
 import fcntl
 import json
+import re
 import os
 import subprocess
 import sys
@@ -178,9 +179,34 @@ def validate(spec):
         pass
     else:
         raise AskError('on_answer must be {"type":"buzz","shard":S} or {"type":"poke","agent":A}')
+    if spec.get("kind") == "edit-grant":
+        _validate_grant(spec)
     exp = spec.get("expires_s", DEFAULT_EXPIRES_S)
     if isinstance(exp, bool) or not isinstance(exp, (int, float)) or exp <= 0:
         raise AskError("expires_s must be a positive number")
+
+
+def _validate_grant(spec):
+    """An edit-grant ask is applied by the relay from its `grant` block, so the block
+    must be well formed, name the asking agent, and match the text an owner reads: the
+    question lists exactly the granted globs and ttl (bin/edit-grant.py builds it)."""
+    g = spec.get("grant")
+    if not isinstance(g, dict):
+        raise AskError("edit-grant ask needs a grant object")
+    agent = os.environ.get("KARAKOS_AGENT", "")   # the id the gate matches
+    if not isinstance(g.get("agent"), str) or not g["agent"] or g["agent"] != agent:
+        raise AskError("grant.agent must be the asking agent")
+    globs = g.get("paths")
+    if not isinstance(globs, list) or not globs or \
+            not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_.*?/\[\]-]+", x) for x in globs):
+        raise AskError("grant.paths must be a non-empty list of globs "
+                       "(letters, digits, _ . * ? / [ ] - only)")
+    ttl = g.get("ttl_min")
+    if isinstance(ttl, bool) or not isinstance(ttl, int) or not (1 <= ttl <= 1440):
+        raise AskError("grant.ttl_min must be an integer from 1 to 1440")
+    if f"protected paths: {', '.join(globs)}. " not in spec["problem"] \
+            or not spec["problem"].endswith(f". Valid for {ttl} min after approval."):
+        raise AskError("the question must list exactly the granted globs and the ttl")
 
 
 def build_embed(ask):
@@ -297,6 +323,8 @@ def cmd_post(spec_file):
            "on_answer": spec["on_answer"],
            "asked_by": os.environ.get("KARAKOS_SHARD") or os.environ.get("KARAKOS_AGENT", ""),
            "message_id": None, "answer": None, "wake": "pending"}
+    if spec.get("kind") == "edit-grant":
+        ask["kind"], ask["grant"] = "edit-grant", spec["grant"]
     body = {"embeds": [build_embed(ask)], "components": components(ask)}
     owner = sorted(owner_ids())
     if ask["mention_owner"] and owner:

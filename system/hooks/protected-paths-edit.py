@@ -14,10 +14,12 @@ edit happens.
     truncate, dd (also the value after of=), chmod, chown and patch is checked
     as a path. Relative paths resolve against the payload `cwd`, else the root.
 
-Order: unprotected override (allow, no log) -> tier 1 (deny) -> tier 2 (allow,
-logged) -> allow. Tier 1 prints a PreToolUse deny decision; tier 2 prints
-nothing. Every tier 1 deny and tier 2 allow is appended to
-$ROOT/logs/protected-edits.jsonl with keys ts, agent, tool, path, tier, decision.
+Order: unprotected override (allow, no log) -> tier 1 (deny, unless an owner-approved
+grant covers the path for this agent: allow, logged as "granted" with its ask_id; see
+bin/edit-grant.py) -> tier 2 (allow, logged) -> allow. Tier 1 prints a PreToolUse
+deny decision; tier 2 prints nothing. Every tier 1 deny or grant and tier 2 allow is
+appended to $ROOT/logs/protected-edits.jsonl with keys ts, agent, tool, path, tier,
+decision (a grant also carries ask_id).
 
 Agents only: when KARAKOS_AGENT is unset or empty (operator / CLI sessions) the
 hook does nothing. Paths are resolved with os.path.realpath, so a symlink
@@ -111,13 +113,13 @@ def _bash_paths(payload, root):
     return out
 
 
-def _log(root, agent, tool, rel, tier, decision):
+def _log(root, agent, tool, rel, tier, decision, **extra):
     try:
         logs = os.path.join(root, "logs")
         os.makedirs(logs, exist_ok=True)
         rec = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                "agent": agent, "tool": tool, "path": rel, "tier": tier,
-               "decision": decision}
+               "decision": decision, **extra}
         with open(os.path.join(logs, "protected-edits.jsonl"), "a") as f:
             f.write(json.dumps(rec) + "\n")
     except Exception:
@@ -166,6 +168,10 @@ def main() -> None:
         except Exception:
             continue
         if tier == 1:
+            grant = rules.active_grant(agent, rel, root=root_real)
+            if grant:
+                _log(root_real, agent, tool, rel, 1, "granted", ask_id=grant.get("ask_id"))
+                continue
             _log(root_real, agent, tool, rel, 1, "deny")
             print(json.dumps({"hookSpecificOutput": {
                 "hookEventName": "PreToolUse",

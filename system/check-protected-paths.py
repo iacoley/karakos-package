@@ -16,12 +16,41 @@ _sys.path.insert(0, os.path.normpath(os.path.join(os.path.dirname(os.path.abspat
 from paths import workspace_root  # noqa: E402
 import subprocess
 import sys
+import time
 from fnmatch import fnmatch
 from pathlib import Path
 
 WORKSPACE = Path(workspace_root())
 CONFIG_PATH = WORKSPACE / "config" / "protected-paths.json"
 EVENTS_LOG = WORKSPACE / "logs" / "git-events.jsonl"
+GRANT_REL = ".karakos/edit-grants.jsonl"
+
+
+def active_grant(agent, relpath, now=None, root=None):
+    """The first unexpired grant for `agent` whose globs match `relpath`, else None.
+
+    Grants are written only by the relay, on an owner's button press
+    (bin/edit-grant.py asks, bin/relay.py records). A missing or unreadable file means
+    no grant. The grant file itself never matches, whatever a grant lists.
+    """
+    if not agent or not relpath or relpath == GRANT_REL:
+        return None
+    now = time.time() if now is None else now
+    try:
+        with open(Path(root if root is not None else WORKSPACE) / GRANT_REL) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        try:
+            grant = json.loads(line)
+            if grant["agent"] != agent or not now < float(grant["expires_at"]):
+                continue
+            if any(isinstance(g, str) and fnmatch(relpath, g) for g in grant["paths"]):
+                return grant
+        except (ValueError, KeyError, TypeError):
+            continue
+    return None
 
 
 def load_config() -> dict:
@@ -105,6 +134,8 @@ def main():
 
     tier1_blocked = []
     tier2_flagged = []
+    granted = []
+    agent = os.environ.get("KARAKOS_AGENT", "")
 
     for path in staged:
         # Check overrides first
@@ -112,7 +143,11 @@ def main():
             continue
 
         if check_tier1(path, config.get("tier1_protected", [])):
-            tier1_blocked.append(path)
+            grant = active_grant(agent, path)
+            if grant:
+                granted.append((path, grant.get("ask_id", "?")))
+            else:
+                tier1_blocked.append(path)
         elif check_tier2(path, config.get("tier2_review_required", [])):
             tier2_flagged.append(path)
 
@@ -129,6 +164,9 @@ def main():
                 }) + "\n")
         except Exception:
             pass
+
+    for path, ask_id in granted:
+        print(f"{path}: granted by {ask_id}")
 
     if tier1_blocked:
         print("BLOCKED — Tier 1 protected paths (owner approval required):")

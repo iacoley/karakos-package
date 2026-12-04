@@ -97,3 +97,33 @@ def test_empty_ref_refused_in_schedule_mode(repo):
                          timeout=60, env=env, cwd=home)
     assert res.returncode == 2
     assert "empty ref" in res.stderr
+
+
+# ---- bin/self-reload.sh ---------------------------------------------------------
+
+RELOAD = PACKAGE_ROOT / "bin" / "self-reload.sh"
+
+
+def test_self_reload_syntax():
+    subprocess.run(["bash", "-n", str(RELOAD)], check=True)
+
+
+def test_self_reload_exits_2_without_token():
+    env = {k: v for k, v in os.environ.items() if k != "AGENT_SERVER_TOKEN"}
+    r = subprocess.run(["bash", str(RELOAD), "helper"], capture_output=True, text=True, env=env)
+    assert r.returncode == 2 and "AGENT_SERVER_TOKEN" in r.stderr
+
+
+def test_self_reload_schedules_without_token_on_argv(tmp_path):
+    stub = tmp_path / "systemd-run"
+    stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$SR_OUT"\n')
+    stub.chmod(0o755)
+    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", SR_OUT=str(tmp_path / "argv"),
+               AGENT_SERVER_TOKEN="tok-123", AGENT_SERVER_PORT="18999")
+    r = subprocess.run(["bash", str(RELOAD), "helper"], capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip().startswith("karakos-self-reload-")
+    argv = (tmp_path / "argv").read_text()
+    assert "tok-123" not in argv
+    assert "--on-active=15s" in argv and "/agents/helper/reload" in argv
+    assert "--setenv=AGENT_SERVER_TOKEN\n" in argv and "--setenv=AGENT_SERVER_PORT=18999" in argv

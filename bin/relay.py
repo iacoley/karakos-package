@@ -909,6 +909,48 @@ def _own_bot_ids(agent, user=None) -> set:
     return ids
 
 
+_GRANT_GLOB_RE = re.compile(r"[A-Za-z0-9_.*?/\[\]-]+")
+
+
+def _record_edit_grant(ask_id: str, user_id: str, shown: str = "") -> None:
+    """Append the grant of an approved `edit-grant` ask to .karakos/edit-grants.jsonl.
+
+    Only this relay writes that file, and only from an owner's Approve press
+    (ask.py has already checked the owner and recorded the answer). `data/asks/` is
+    writable by agents, so the grant block is applied only when it matches `shown`,
+    the text of the Discord message the owner actually pressed. Errors are logged and
+    swallowed: the answer itself already stands.
+    """
+    try:
+        ask = json.loads((WORKSPACE_ROOT / "data" / "asks" / f"{ask_id}.json").read_text())
+        if ask.get("kind") != "edit-grant":
+            return
+        grant = ask["grant"]
+        agent, globs, ttl = grant["agent"], grant["paths"], grant["ttl_min"]
+        if not isinstance(agent, str) or not agent or isinstance(ttl, bool) \
+                or not isinstance(ttl, int) or not (1 <= ttl <= 1440) \
+                or not isinstance(globs, list) or not globs \
+                or not all(isinstance(g, str) and _GRANT_GLOB_RE.fullmatch(g) for g in globs):
+            raise ValueError("malformed grant")
+        # Globs carry no spaces or commas, so the glob list in the shown text ends at
+        # the first ". " and cannot borrow words from the agent-written reason; the ttl
+        # is read from the fixed ending, never from anywhere in the reason.
+        if not shown.startswith(f"{agent} asks to edit protected paths: {', '.join(globs)}. ") \
+                or not shown.endswith(f". Valid for {ttl} min after approval."):
+            raise ValueError("grant does not match the question the owner saw")
+        now = int(time.time())
+        entry = {"agent": agent, "paths": globs, "approved_by": user_id,
+                 "ask_id": ask_id, "granted_at": now, "expires_at": now + ttl * 60}
+        path = WORKSPACE_ROOT / ".karakos" / "edit-grants.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        with os.fdopen(fd, "a") as f:
+            f.write(json.dumps(entry) + "\n")
+        log.info(f"edit-grant {ask_id} approved by {user_id} for {agent}: {globs}")
+    except Exception as e:
+        log.error(f"edit-grant {ask_id} not recorded: {e}")
+
+
 class DiscordAdapter(discord.Client):
     """Discord message routing to agent server"""
 
@@ -1777,6 +1819,12 @@ class DiscordAdapter(discord.Client):
             await self._ask2_note(interaction, "Could not record that answer. Try again.")
             return True
         log.info(f"ask2 {parts[1]} press by {getattr(interaction.user, 'id', '?')} -> {outcome}")
+        if outcome == "answered" and parts[2] == "0":
+            try:
+                shown = interaction.message.embeds[0].description or ""
+            except Exception:
+                shown = ""
+            _record_edit_grant(parts[1], str(getattr(interaction.user, "id", "")), shown)
         if outcome in ("answered", "already", "closed"):
             try:
                 await interaction.response.defer()

@@ -80,3 +80,66 @@ class TestOverrides:
         overrides = protected_paths_config["unprotected_overrides"]
         assert not cpp.is_override("bin/agent-server.py", overrides)
         assert not cpp.is_override("config/agents.json", overrides)
+
+
+class TestEditGrants:
+    """A staged tier 1 path passes only with an active grant for $KARAKOS_AGENT."""
+
+    @pytest.fixture
+    def repo(self, tmp_path, monkeypatch):
+        import subprocess
+        import shutil
+        (tmp_path / "config").mkdir()
+        shutil.copy(PACKAGE_ROOT / "config" / "protected-paths.json", tmp_path / "config")
+        (tmp_path / "config" / "hooks.json").write_text("{}")
+        for cmd in (["init", "-q"], ["add", "config/hooks.json"]):
+            subprocess.run(["git", *cmd], cwd=tmp_path, check=True, capture_output=True)
+        monkeypatch.setenv("WORKSPACE_ROOT", str(tmp_path))
+        monkeypatch.delenv("KARAKOS_HOME", raising=False)
+        monkeypatch.delenv("KARAKOS_AGENT", raising=False)
+        return tmp_path
+
+    def _run(self, repo, agent=None):
+        import subprocess
+        import sys
+        env = {k: v for k, v in os.environ.items() if k != "KARAKOS_AGENT"}
+        env["WORKSPACE_ROOT"] = str(repo)
+        if agent:
+            env["KARAKOS_AGENT"] = agent
+        return subprocess.run([sys.executable, str(PACKAGE_ROOT / "system" / "check-protected-paths.py"),
+                               "--staged"], capture_output=True, text=True, env=env, cwd=repo)
+
+    def _grant(self, repo, agent="helper", expires_at=None):
+        import time
+        (repo / ".karakos").mkdir(exist_ok=True)
+        (repo / ".karakos" / "edit-grants.jsonl").write_text(json.dumps({
+            "agent": agent, "paths": ["config/*"], "ask_id": "ask-xyz",
+            "expires_at": expires_at or time.time() + 600}) + "\n")
+
+    def test_fails_without_grant(self, repo):
+        r = self._run(repo, "helper")
+        assert r.returncode == 1 and "BLOCKED" in r.stdout
+
+    def test_passes_with_active_grant(self, repo):
+        self._grant(repo)
+        r = self._run(repo, "helper")
+        assert r.returncode == 0, r.stdout
+        assert "granted by ask-xyz" in r.stdout
+
+    def test_other_agent_or_expired_still_fails(self, repo):
+        self._grant(repo, agent="other")
+        assert self._run(repo, "helper").returncode == 1
+        self._grant(repo, expires_at=1)
+        assert self._run(repo, "helper").returncode == 1
+
+    def test_operator_commit_unchanged(self, repo):
+        self._grant(repo)
+        assert self._run(repo, None).returncode == 1
+
+    def test_active_grant_function(self, repo):
+        cpp = import_script("check-protected-paths")
+        self._grant(repo)
+        assert cpp.active_grant("helper", "config/x.json", root=repo)["ask_id"] == "ask-xyz"
+        assert cpp.active_grant("helper", "config/x.json", now=4e9, root=repo) is None
+        assert cpp.active_grant("helper", ".karakos/edit-grants.jsonl", root=repo) is None
+        assert cpp.active_grant("helper", "config/x.json", root=repo / "nowhere") is None
