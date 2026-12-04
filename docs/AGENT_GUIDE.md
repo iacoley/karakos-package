@@ -280,3 +280,23 @@ A scheduled run (`real-cli-smoke`) uses the real CLI and needs a repository
 secret, so it does not run on fork PRs. Fix red checks with new commits; do not
 force-push. The maintainer reviews and merges; do not merge your own PR.
 Releases (`develop` → `main`, CHANGELOG, tag, image build) are the maintainer's.
+
+## Self-improvement loop
+
+The loop an agent runs to improve its own install: change the code in a fork, get it
+reviewed, merge, upgrade. The agent does not widen its own permissions to do this.
+
+- **Work in a separate clone outside the install**, for example `~/karakos-dev`, made
+  from your fork. The protected-path edit guard (`system/hooks/protected-paths-edit.py`)
+  only checks paths under the install's `WORKSPACE_ROOT`, so a clone outside it is
+  free to edit. The live install stays protected: do not edit the live checkout.
+- **Open PRs against `develop`.** If a PR touches a tier-1 path (listed in
+  `config/protected-paths.json`), say so in the first line of the PR body:
+  `Tier-1: <paths>`.
+- **Never merge your own PR.** The maintainer reviews and merges.
+- **After a merge, upgrade with `bin/native-self-upgrade.sh develop`** (or a tag). It
+  runs 20 s later, outside your session. If the agent server is not healthy within
+  120 s, it rolls back to the previous commit and leaves a note in your inbox. The log
+  is `logs/self-upgrade.log`.
+- **Never edit `config/protected-paths.json`, the safety hooks, or secrets** as part of
+  self-improvement. A change to them reaches the install only through a reviewed PR.
