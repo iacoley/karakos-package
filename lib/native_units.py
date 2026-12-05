@@ -91,9 +91,12 @@ def render(home: str, python: str = "python3", path: str | None = None) -> dict[
     path = (path if path is not None else os.environ.get("PATH", "")).replace("%", "%%")
     env = Path(home) / "config" / ".env"
     ids = Path(home) / "config" / ".env.ids"
-    # .env.ids holds non-secret ids (role, bot, channel) an agent may edit under a grant;
-    # it loads after .env, so a value there wins. Either file may be absent.
-    envfile = f"EnvironmentFile=-{env}\nEnvironmentFile=-{ids}\n"
+    filt = Path(home) / "config" / ".env.ids.filtered"
+    # .env.ids holds non-secret ids an agent may edit under a grant. systemd cannot filter an
+    # EnvironmentFile, so lib/env_ids.py writes an allowlisted copy before start. It loads
+    # BEFORE .env, so a credential in .env always wins. Either file may be absent.
+    envfile = (f"EnvironmentFile=-{filt}\nEnvironmentFile=-{env}\n"
+               f"ExecStartPre=-{python} {home}/lib/env_ids.py --src {ids} --out {filt}\n")
     units = {}
     userhome = os.environ.get("HOME") or str(Path.home())
     for name, (cmd, wd, stop, extra) in PROGRAMS.items():
