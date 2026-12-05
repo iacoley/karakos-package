@@ -40,6 +40,7 @@ def _ws(tmp_path):
     for f in ("native-install.sh", "native-bootstrap.sh", "native-upgrade.sh"):
         shutil.copy(ROOT / "bin" / f, tmp_path / "bin" / f)
     shutil.copy(ROOT / "bin" / "lib" / "paths.sh", tmp_path / "bin" / "lib" / "paths.sh")
+    shutil.copy(ROOT / "bin" / "lib" / "upgrade-ref.sh", tmp_path / "bin" / "lib" / "upgrade-ref.sh")
     return tmp_path
 
 
