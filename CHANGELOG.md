@@ -36,6 +36,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `lib/env_ids.py` warns at start, by name only, when a variable in `config/agent-ids.conf` is also set in `config/.env`, which loads later and wins, so the id would silently not apply. Tier 1: `lib/native_units.py`.
 - `bin/ask.py`: an ask posted with a numeric channel id now records that channel's name from `config/channels.json`, so the wake turn that follows an answer replies in that channel and not in the default one. Tier 2: `bin/ask.py`.
 - The non-secret ids file is now `config/agent-ids.conf` (filtered copy `config/agent-ids.filtered`). The name `config/.env.ids` matched the `.env.*` deny rules, so an agent could not write it even under a grant. `lib/native_units.py`.
 - `bin/native-upgrade.sh` with `KARAKOS_REF=<branch>` now fast-forwards to `origin/<branch>`; it used to check out the stale local branch and change nothing, which also made `bin/native-self-upgrade.sh develop` a silent no-op. It also finds `claude` in `~/.local/bin` and similar when PATH lacks it, so a run from a detached unit no longer dies in `lib/native_units.py`. Helpers in `bin/lib/upgrade-ref.sh`.

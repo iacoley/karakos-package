@@ -38,7 +38,7 @@ def test_render(tmp_path):
     assert env_lines == [f"EnvironmentFile=-{tmp_path}/config/agent-ids.filtered",
                          f"EnvironmentFile=-{tmp_path}/config/.env"]
     assert (f"ExecStartPre=-/venv/bin/python {tmp_path}/lib/env_ids.py --src {tmp_path}/config/agent-ids.conf "
-            f"--out {tmp_path}/config/agent-ids.filtered") in srv
+            f"--out {tmp_path}/config/agent-ids.filtered --env {tmp_path}/config/.env") in srv
     assert "RestartSteps=8" in srv and "SyslogIdentifier=karakos-agent-server" in srv
     assert "KillMode=mixed" in units["karakos-dashboard.service"]
     assert f"WorkingDirectory={tmp_path}/dashboard" in units["karakos-dashboard.service"]

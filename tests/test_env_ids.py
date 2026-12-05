@@ -53,3 +53,17 @@ def test_ids_file_is_not_caught_by_the_env_deny_rules():
     for name in ("config/agent-ids.conf", "config/agent-ids.filtered"):
         assert not any(fnmatch.fnmatch(name, p.replace("**/", "*")) for p in pats), name
         assert not re.match(r"^\.env(?:\.[\w.-]+)?$", name.rsplit("/", 1)[1]), name
+
+
+def test_clash_with_env_file_warns_by_name_and_never_prints_a_value(tmp_path, capsys):
+    src, out, envf = tmp_path / "ids", tmp_path / "out", tmp_path / "env"
+    src.write_text("DISCORD_ROLE_ID_X=7\nLOG_LEVEL=info\n")
+    envf.write_text("# c\nexport DISCORD_ROLE_ID_X=999888777\nOTHER=1\n")
+    assert env_ids.main(["--src", str(src), "--out", str(out), "--env", str(envf)]) == 0
+    err = capsys.readouterr().err
+    assert "DISCORD_ROLE_ID_X is also set in env" in err and "LOG_LEVEL" not in err
+    assert "999888777" not in err
+    assert out.read_text() == "DISCORD_ROLE_ID_X=7\nLOG_LEVEL=info\n"
+    # no env file, no complaint
+    env_ids.main(["--src", str(src), "--out", str(out), "--env", str(tmp_path / "none")])
+    assert capsys.readouterr().err == ""

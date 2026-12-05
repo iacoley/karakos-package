@@ -96,7 +96,7 @@ def render(home: str, python: str = "python3", path: str | None = None) -> dict[
     # EnvironmentFile, so lib/env_ids.py writes an allowlisted copy before start. It loads
     # BEFORE .env, so a credential in .env always wins. Either file may be absent.
     envfile = (f"EnvironmentFile=-{filt}\nEnvironmentFile=-{env}\n"
-               f"ExecStartPre=-{python} {home}/lib/env_ids.py --src {ids} --out {filt}\n")
+               f"ExecStartPre=-{python} {home}/lib/env_ids.py --src {ids} --out {filt} --env {env}\n")
     units = {}
     userhome = os.environ.get("HOME") or str(Path.home())
     for name, (cmd, wd, stop, extra) in PROGRAMS.items():

@@ -6,7 +6,10 @@ A name must match ALLOW and must not contain a DENY word; the value must be
 plain (letters, digits and a few separators) and must not look like a token.
 Anything else is dropped and reported on stderr; nothing is ever echoed.
 
-    python3 lib/env_ids.py --src config/agent-ids.conf --out config/agent-ids.filtered
+    python3 lib/env_ids.py --src config/agent-ids.conf --out config/agent-ids.filtered [--env config/.env]
+
+With --env, a name that is also set in that file is reported on stderr (the name only,
+never a value): the env file loads later and wins, so the id would silently not apply.
 """
 from __future__ import annotations
 
@@ -69,10 +72,21 @@ def filter_text(text: str, patterns=()) -> tuple[list[str], list[tuple[int, str,
     return kept, dropped
 
 
+def env_names(text: str) -> set[str]:
+    """The variable names an env file sets. Values are never kept."""
+    return {m.group(1) for raw in text.splitlines()
+            if raw.strip() and not raw.lstrip().startswith("#") and (m := _LINE.fullmatch(raw))}
+
+
+def clashes(kept: list[str], names: set[str]) -> list[str]:
+    return [k.split("=", 1)[0] for k in kept if k.split("=", 1)[0] in names]
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--src", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--env", help="env file loaded after the ids; warn about names it also sets")
     a = ap.parse_args(argv)
     src, out = Path(a.src), Path(a.out)
     if not src.exists():
@@ -81,6 +95,10 @@ def main(argv=None) -> int:
     kept, dropped = filter_text(src.read_text(), _token_patterns())
     for n, name, why in dropped:
         print(f"env_ids: line {n} ({name}) ignored: {why}", file=sys.stderr)
+    if a.env and Path(a.env).exists():
+        for name in clashes(kept, env_names(Path(a.env).read_text())):
+            print(f"env_ids: {name} is also set in {Path(a.env).name}, which loads later and wins; "
+                  f"the value in agent-ids.conf is ignored", file=sys.stderr)
     tmp = out.with_name(out.name + ".tmp")
     tmp.write_text("".join(k + "\n" for k in kept))
     os.chmod(tmp, 0o600)
