@@ -227,7 +227,7 @@ agents:
       role_id_env: DISCORD_ROLE_ID_MAIN
 ```
 
-and in `config/.env`, `DISCORD_ROLE_ID_MAIN=<role id>`. A mention of a mapped
+and in `config/.env.ids` (native installs; or `config/.env`), `DISCORD_ROLE_ID_MAIN=<role id>`. `.env.ids` is for non-secret ids only, and an agent can edit it under an approved grant. Before start, `lib/env_ids.py` copies only allowed names (`DISCORD_ROLE_ID_*`, `*_GUILD_ID`, `LOG_LEVEL`, `HEARTBEAT_*`) with plain values into `config/.env.ids.filtered`, which the native units load before `.env`, so a credential in `.env` always wins. Names containing TOKEN, KEY, SECRET or PASSWORD are refused. Either file may be absent. Keep tokens and keys in `.env`. A mention of a mapped
 role routes to that agent the same way a mention of its bot does. The variable
 may hold several role ids, separated by commas. A role mention with no mapped
 agent is ignored. One role wakes one agent: if two agents list the same role id,
