@@ -33,6 +33,10 @@ def test_render(tmp_path):
     assert 'Environment="PATH=' in srv
     assert f"Environment=KARAKOS_HOME={tmp_path}" in srv
     assert "Restart=always" in srv and "TimeoutStopSec=45" in srv
+    # both files are optional, and the non-secret ids file loads last so it wins
+    env_lines = [l for l in srv.splitlines() if l.startswith("EnvironmentFile=")]
+    assert env_lines == [f"EnvironmentFile=-{tmp_path}/config/.env",
+                         f"EnvironmentFile=-{tmp_path}/config/.env.ids"]
     assert "RestartSteps=8" in srv and "SyslogIdentifier=karakos-agent-server" in srv
     assert "KillMode=mixed" in units["karakos-dashboard.service"]
     assert f"WorkingDirectory={tmp_path}/dashboard" in units["karakos-dashboard.service"]

@@ -90,7 +90,10 @@ def render(home: str, python: str = "python3", path: str | None = None) -> dict[
     home = str(Path(home).resolve())
     path = (path if path is not None else os.environ.get("PATH", "")).replace("%", "%%")
     env = Path(home) / "config" / ".env"
-    envfile = f"EnvironmentFile=-{env}\n"
+    ids = Path(home) / "config" / ".env.ids"
+    # .env.ids holds non-secret ids (role, bot, channel) an agent may edit under a grant;
+    # it loads after .env, so a value there wins. Either file may be absent.
+    envfile = f"EnvironmentFile=-{env}\nEnvironmentFile=-{ids}\n"
     units = {}
     userhome = os.environ.get("HOME") or str(Path.home())
     for name, (cmd, wd, stop, extra) in PROGRAMS.items():
