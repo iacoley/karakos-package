@@ -101,6 +101,18 @@ def channel_id(name_or_id):
     raise AskError(f"unknown channel {name_or_id!r}")
 
 
+def channel_name_for(cid):
+    """The channels.json name of a channel id, or "" when it is not listed."""
+    try:
+        cfg = json.loads((ROOT / "config" / "channels.json").read_text())
+    except (OSError, ValueError):
+        return ""
+    for name, entry in (cfg.get("channels") or {}).items():
+        if isinstance(entry, dict) and str(entry.get("id", "")) == str(cid):
+            return name
+    return ""
+
+
 def log(event, **kw):
     try:
         LOG.parent.mkdir(parents=True, exist_ok=True)
@@ -314,7 +326,8 @@ def cmd_post(spec_file):
     now = time.time()
     ask = {"id": ask_id, "status": "open", "created": now,
            "expires": now + float(spec.get("expires_s", DEFAULT_EXPIRES_S)),
-           "channel_id": cid, "channel_name": str(spec["channel"]).lstrip("#") if not str(spec["channel"]).isdigit() else "",
+           "channel_id": cid, "channel_name": (str(spec["channel"]).lstrip("#") if not str(spec["channel"]).isdigit()
+                            else channel_name_for(cid)),
            "title": spec["title"], "problem": spec["problem"],
            "options": [{"label": o["label"], "rationale": o.get("rationale", "")} for o in spec["options"]],
            "recommendation": spec.get("recommendation"),

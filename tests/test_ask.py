@@ -190,3 +190,13 @@ def test_owner_id_falls_back_to_config_env(ask, tmp_path, monkeypatch):
 def test_process_env_wins_over_config_env(ask, tmp_path):
     (tmp_path / "config" / ".env").write_text("OWNER_DISCORD_ID=2002\n")
     assert ask.owner_ids() == {"1001"}
+
+
+def test_numeric_channel_id_keeps_its_channel_name_for_the_wake(ask, tmp_path):
+    # the wake replies in channel_name; an empty name fell back to the default channel
+    for given in ("555", "main"):
+        f = tmp_path / "spec.json"
+        f.write_text(json.dumps({**spec(), "channel": given}))
+        assert _stored(ask, ask.cmd_post(str(f)))["channel_name"] == "main"
+    f.write_text(json.dumps({**spec(), "channel": "999"}))
+    assert _stored(ask, ask.cmd_post(str(f)))["channel_name"] == ""
