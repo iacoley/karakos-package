@@ -35,10 +35,10 @@ def test_render(tmp_path):
     assert "Restart=always" in srv and "TimeoutStopSec=45" in srv
     # both files are optional; the filtered ids load first so a credential in .env wins
     env_lines = [l for l in srv.splitlines() if l.startswith("EnvironmentFile=")]
-    assert env_lines == [f"EnvironmentFile=-{tmp_path}/config/.env.ids.filtered",
+    assert env_lines == [f"EnvironmentFile=-{tmp_path}/config/agent-ids.filtered",
                          f"EnvironmentFile=-{tmp_path}/config/.env"]
-    assert (f"ExecStartPre=-/venv/bin/python {tmp_path}/lib/env_ids.py --src {tmp_path}/config/.env.ids "
-            f"--out {tmp_path}/config/.env.ids.filtered") in srv
+    assert (f"ExecStartPre=-/venv/bin/python {tmp_path}/lib/env_ids.py --src {tmp_path}/config/agent-ids.conf "
+            f"--out {tmp_path}/config/agent-ids.filtered") in srv
     assert "RestartSteps=8" in srv and "SyslogIdentifier=karakos-agent-server" in srv
     assert "KillMode=mixed" in units["karakos-dashboard.service"]
     assert f"WorkingDirectory={tmp_path}/dashboard" in units["karakos-dashboard.service"]

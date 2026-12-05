@@ -1,7 +1,7 @@
 # Environment and credentials
 config/.env
-config/.env.ids
-config/.env.ids.filtered
+config/agent-ids.conf
+config/agent-ids.filtered
 .env
 # Local database backups (per install)
 .karakos/backups/

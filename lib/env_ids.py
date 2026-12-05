@@ -1,12 +1,12 @@
-"""Filter config/.env.ids down to the non-secret names an agent may set.
+"""Filter config/agent-ids.conf down to the non-secret names an agent may set.
 
 systemd cannot filter an EnvironmentFile, so the native units run this before
-start and load its output (config/.env.ids.filtered) instead of the raw file.
+start and load its output (config/agent-ids.filtered) instead of the raw file.
 A name must match ALLOW and must not contain a DENY word; the value must be
 plain (letters, digits and a few separators) and must not look like a token.
 Anything else is dropped and reported on stderr; nothing is ever echoed.
 
-    python3 lib/env_ids.py --src config/.env.ids --out config/.env.ids.filtered
+    python3 lib/env_ids.py --src config/agent-ids.conf --out config/agent-ids.filtered
 """
 from __future__ import annotations
 

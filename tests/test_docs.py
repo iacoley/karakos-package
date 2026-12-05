@@ -126,7 +126,7 @@ def test_relative_links_and_anchors_resolve():
 CODE_PREFIXES = ("bin/", "lib/", "config/", "system/", "agents/", "mcp/", "skills/")
 # Files the install or the operator creates; they are not in the checkout.
 RUNTIME_FILES = {
-    "config/.env", "config/.env.ids", "config/.env.ids.filtered", "config/.env.backup", "config/agents.yaml", "config/agents.json",
+    "config/.env", "config/agent-ids.conf", "config/agent-ids.filtered", "config/.env.backup", "config/agents.yaml", "config/agents.json",
     "config/channels.json", "config/monitor.yaml", "config/build-queue.yaml",
     "config/recall-source", "config/jobs.yaml", "config/docker-compose.override.yml",
     "config/docker-compose.yml.pre-2.0", "config/claude-settings.json",

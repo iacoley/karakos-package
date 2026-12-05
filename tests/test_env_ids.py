@@ -41,3 +41,15 @@ def test_cli_writes_filtered_file_and_never_echoes_values(tmp_path, capsys):
     src.unlink()
     env_ids.main(["--src", str(src), "--out", str(out)])
     assert not out.exists()
+
+
+def test_ids_file_is_not_caught_by_the_env_deny_rules():
+    """The agent edits this file under a grant, so the .env deny rules must not match it."""
+    import fnmatch
+    import json
+    import re
+    deny = json.loads((ROOT / "config" / "claude-settings.json").read_text())["permissions"]["deny"]
+    pats = [d[d.index("(") + 1:-1] for d in deny if d.startswith(("Read(", "Edit("))]
+    for name in ("config/agent-ids.conf", "config/agent-ids.filtered"):
+        assert not any(fnmatch.fnmatch(name, p.replace("**/", "*")) for p in pats), name
+        assert not re.match(r"^\.env(?:\.[\w.-]+)?$", name.rsplit("/", 1)[1]), name
