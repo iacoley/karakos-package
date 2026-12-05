@@ -30,6 +30,11 @@ levels above this file.
 Fail-open: unparseable stdin, a missing field, or a missing/unreadable
 config/protected-paths.json (one line to stderr) allow the call.
 
+Grant file: any Bash command that names `.karakos/edit-grants.jsonl` (quotes and
+backslashes ignored) is denied outright, so a redirect or an interpreter one-liner
+cannot forge a grant. Best effort: a path assembled at run time still gets through.
+Only the relay may write that file; `bin/edit-grant.py list` shows your grants.
+
 Known gap: shell redirections (`>`, `>>`) are dropped by lib/bashcmd.py, so
 `echo x > bin/relay.py` is not detected. Nor are interpreters that write files
 themselves (python -c, perl -i, awk, ...). Edit/Write/MultiEdit/NotebookEdit
@@ -113,6 +118,15 @@ def _bash_paths(payload, root):
     return out
 
 
+def _names_grant_file(payload):
+    """True when a Bash command mentions the grant file, however it is quoted."""
+    cmd = (payload.get("tool_input") or {}).get("command")
+    if not isinstance(cmd, str):
+        return False
+    flat = cmd.replace("'", "").replace('"', "").replace("\\", "")
+    return "edit-grants" in flat
+
+
 def _log(root, agent, tool, rel, tier, decision, **extra):
     try:
         logs = os.path.join(root, "logs")
@@ -140,6 +154,17 @@ def main() -> None:
                 return
             targets = [fp]
         elif tool == "Bash":
+            if _names_grant_file(payload):
+                root_real = os.path.realpath(root)
+                _log(root_real, agent, tool, ".karakos/edit-grants.jsonl", 1, "deny")
+                print(json.dumps({"hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason":
+                        "The edit grant file is written only by the relay. "
+                        "Use bin/edit-grant.py request / list.",
+                }}))
+                return
             targets = _bash_paths(payload, root)
         else:
             return

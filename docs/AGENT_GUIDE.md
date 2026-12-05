@@ -323,3 +323,11 @@ you cannot grant yourself anything.
 
 `.karakos/edit-grants.jsonl`, the grant file, is never grantable: `bin/edit-grant.py`
 refuses a glob that covers it and the gate ignores it whatever a grant lists.
+
+**What the grant is, and is not.** It is a logged guard rail, not a sandbox, like the other
+hooks. The relay, the agent server and the agents run as one user, so any key the relay can
+read, an agent can read, and a signed grant would add nothing. The hook denies any Bash
+command that names `edit-grants` (quotes and backslashes ignored) and logs it, which stops
+accidents and casual forgery; a path built at run time still gets through. Making it a
+boundary means running the agents under their own user, apart from the relay and agent
+server. That is an operator decision about the host.

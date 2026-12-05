@@ -254,3 +254,23 @@ def test_grant_in_bash_target(root):
     grant(root)
     assert runh(root, bash("sed -i s/a/b/ config/hooks.json", cwd=root)).stdout == ""
     assert decision(runh(root, bash("sed -i s/a/b/ system/x.py", cwd=root)))["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize("cmd", [
+    "echo '{}' >> .karakos/edit-grants.jsonl",
+    "cat x > /srv/install/.karakos/edit-grants.jsonl",
+    "python3 -c \"open('.karakos/edit-grants.jsonl','a').write('x')\"",
+    "echo x >> .karakos/edit-gr''ants.jsonl",
+    "echo x >> .karakos/edit-\\grants.jsonl",
+    "cat .karakos/edit-grants.jsonl",
+])
+def test_bash_naming_the_grant_file_is_denied_and_logged(root, cmd):
+    res = run(root, bash(cmd, cwd=root))
+    assert decision(res)["permissionDecision"] == "deny"
+    last = log_lines(root)[-1]
+    assert (last["decision"], last["tier"], last["path"]) == ("deny", 1, ".karakos/edit-grants.jsonl")
+
+
+def test_bash_edit_grant_cli_is_not_blocked(root):
+    for cmd in ("bin/edit-grant.py list", "bin/edit-grant.py request --paths 'config/*' --reason x"):
+        assert run(root, bash(cmd, cwd=root)).stdout == ""
