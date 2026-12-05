@@ -2,9 +2,10 @@
 # Native mode upgrade: replaces pulling a new image. Fetches the release,
 # refreshes the venv and dashboard, re-runs the bootstrap and restarts the units.
 #   bin/native-upgrade.sh            # fast-forward the current branch
-#   KARAKOS_REF=v2.5.0 bin/native-upgrade.sh   # a tag or branch
+#   KARAKOS_REF=v2.5.0 bin/native-upgrade.sh   # a tag, or a branch (fast-forwarded to origin)
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/paths.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/upgrade-ref.sh"
 cd "$WORKSPACE_ROOT"
 say() { echo "==> $*"; }
 die() { echo "native-upgrade: $*" >&2; exit 1; }
@@ -21,7 +22,7 @@ DIRTY_SPEC=(-- . ':!.karakos/config.json')
 git fetch -q --tags origin
 if [ -n "${KARAKOS_REF:-}" ]; then
     say "Checking out $KARAKOS_REF"
-    git checkout -q "$KARAKOS_REF"
+    checkout_ref "$KARAKOS_REF"
 else
     branch=$(git symbolic-ref -q --short HEAD) || die "detached HEAD; set KARAKOS_REF or check out a branch"
     say "Fast-forwarding $branch"
@@ -29,6 +30,7 @@ else
 fi
 say "Now at $(git describe --tags --always)"
 
+ensure_claude_on_path
 .venv/bin/pip install -q -r requirements.txt
 if [ "${KARAKOS_SKIP_DASHBOARD:-0}" != 1 ]; then
     (cd dashboard && npm ci --no-audit --no-fund && npm run build)
